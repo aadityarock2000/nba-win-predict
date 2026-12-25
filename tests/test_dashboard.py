@@ -1,5 +1,6 @@
 """The dashboard runs headless against the committed data and champion."""
 
+import json
 import re
 from datetime import date, timedelta
 from pathlib import Path
@@ -12,6 +13,7 @@ pytest.importorskip("plotly")
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 import nbawin.slate  # noqa: E402
+from nbawin.config import REPORTS_DIR  # noqa: E402
 
 APP = Path(__file__).resolve().parents[1] / "dashboard" / "app.py"
 
@@ -60,15 +62,26 @@ def slider(app: AppTest, side: str, field: str):
     return next(s for s in app.slider if s.key.startswith(f"{side}_{field}_"))
 
 
+def button(app: AppTest, key: str):
+    return next(b for b in app.button if b.key == key)
+
+
 def test_every_view_renders_with_nothing_to_show(slate):
     app = run()
-    assert [t.label for t in app.tabs] == ["Matchup", "Slate", "Ratings", "Model report"]
-    assert "Both teams as they stand" in hero(app)
+    tabs = [t.label for t in app.tabs]
+    assert tabs == ["Predict a game", "This week's games", "Team rankings", "How it works"]
+    assert "Your changes" not in hero(app)
     assert "No upcoming games loaded" in text(app)
     assert "No finished predictions yet" in text(app)
 
 
-def test_slider_moves_the_knot_and_reset_restores_it(slate):
+def test_page_leads_with_the_measured_accuracy(slate):
+    report = json.loads((REPORTS_DIR / "metrics.json").read_text())
+    accuracy = report["test"][report["selected"]]["accuracy"]
+    assert f'<div class="kpi">{accuracy:.0%}</div>' in text(run())
+
+
+def test_slider_moves_the_knot_and_undo_restores_it(slate):
     app = run()
     start = home_chance(app)
     elo = slider(app, "home", "elo")
@@ -76,29 +89,38 @@ def test_slider_moves_the_knot_and_reset_restores_it(slate):
     assert not app.exception
     assert home_chance(app) < start
     assert knot(app) == pytest.approx(home_chance(app), abs=0.06)
-    moved = float(re.search(r"\+([\d.]+) pts", hero(app))[1])
+    moved = float(re.search(r"Your changes: ([\d.]+) points", hero(app))[1])
     assert moved == pytest.approx(start - home_chance(app), abs=0.05)
 
-    app.button[0].click().run()
+    button(app, "undo").click().run()
     assert home_chance(app) == start
-    assert "Both teams as they stand" in hero(app)
+    assert "Your changes" not in hero(app)
 
 
-def test_neutral_court_helps_the_away_team_and_can_be_reset(slate):
+def test_team_card_opens_the_picker(slate):
+    app = run()
+    button(app, "card_home").click().run()
+    team = "UTA" if app.session_state["home"] != "UTA" else "CHI"
+    button(app, f"tile_{team}").click().run()
+    assert not app.exception
+    assert app.session_state["home"] == team
+
+
+def test_picking_the_opponent_swaps_sides(slate):
+    app = run()
+    away, home = app.session_state["away"], app.session_state["home"]
+    button(app, "card_home").click().run()
+    button(app, f"tile_{away}").click().run()
+    assert (app.session_state["away"], app.session_state["home"]) == (home, away)
+
+
+def test_neutral_court_helps_the_away_team(slate):
     app = run()
     start = home_chance(app)
-    app.toggle(key="neutral").set_value(True).run()
+    place = next(c for c in app.segmented_control if c.key == "place")
+    place.set_value("Neutral court").run()
     assert home_chance(app) < start
-    app.button[0].click().run()
-    assert not app.toggle(key="neutral").value
-    assert home_chance(app) == start
-
-
-def test_same_team_twice_is_explained(slate):
-    app = run()
-    app.selectbox(key="away").select(app.selectbox(key="home").value).run()
-    assert not app.exception
-    assert "Pick two different teams" in text(app)
+    assert "nobody gets the home boost" in text(app)
 
 
 def test_slate_and_track_record_fill_in(slate):
@@ -113,6 +135,6 @@ def test_slate_and_track_record_fill_in(slate):
     ]
     slate(schedule, pd.DataFrame(rows, columns=nbawin.slate.LOG_COLUMNS))
     app = run()
-    assert app.selectbox(key="home").value == "DEN"  # opens on the next game
+    assert app.session_state["home"] == "DEN"  # opens on the next game
     assert 'class="game"' in text(app)
     assert "Games scored" in text(app) and "66.7%" in text(app)

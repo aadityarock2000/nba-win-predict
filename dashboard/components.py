@@ -6,19 +6,11 @@ from collections.abc import Iterable, Sequence
 from datetime import date
 from html import escape
 
-from nbawin.features.build import TeamProfile
 from nbawin.teams import TEAMS
 
 
 def day(d: date) -> str:
     return f"{d:%b} {d.day}, {d.year}"
-
-
-def signed(value: float, digits: int = 1) -> str:
-    text = f"{value:+.{digits}f}"
-    if float(text) == 0:
-        return text[1:]
-    return text.replace("-", "\N{MINUS SIGN}")
 
 
 def team_name(team: str) -> str:
@@ -50,40 +42,113 @@ def rope(p_home: float, *, mini: bool = False, baseline: float | None = None) ->
     )
 
 
-def hero(away: str, home: str, p_home: float, p_actual: float, *, edited: bool) -> str:
+def hero(away: str, home: str, p_home: float, p_before: float, *, edited: bool) -> str:
     away_pct, home_pct = percent_pair(p_home)
 
     def end(team: str, role: str, pct: str, trailing: bool) -> str:
         return (
             f'<div class="end{" trail" if trailing else ""}">'
-            f'<div class="role" style="--c:var(--{role.lower()})">{role}</div>'
-            f'<div class="who">{TEAMS[team]}</div>'
+            f'<div class="role" style="--c:var(--{role.lower()})">{TEAMS[team]}</div>'
             f'<div class="pct">{pct}<small>%</small></div></div>'
         )
 
     lead, p = (home, p_home) if p_home >= 0.5 else (away, 1 - p_home)
+    name, times = TEAMS[lead], round(100 * p)
     if p < 0.525:
-        verdict = "Close to a coin flip"
-    elif p < 0.95:
-        verdict = f"{team_name(lead)} would win about {round(10 * p)} of 10 games like this"
+        call = "Too close to call"
+    elif p < 0.6:
+        call = f"{name}, but only just"
+    elif p < 0.75:
+        call = f"{name} should win"
     else:
-        verdict = f"{team_name(lead)} would win nearly every game like this"
+        call = f"{name} are strong favorites"
+    says = f"If they played this game 100 times, we would expect {name} to win about {times}."
     if edited:
-        moved = round(100 * p_home, 1) - round(100 * p_actual, 1)
+        moved = round(100 * p_home, 1) - round(100 * p_before, 1)
         gainer = home if moved >= 0 else away
-        delta = f"{gainer} {signed(abs(moved))} pts <span>vs. actual (dashed line)</span>"
-    else:
-        delta = "<span>Both teams as they stand</span>"
+        says += f" <b>Your changes: {abs(moved):.1f} points toward {TEAMS[gainer]}.</b>"
     return (
-        '<div class="ends">'
+        f'<div class="call">{call}</div><div class="ends">'
         + end(away, "Away", away_pct, p_home > 0.5)
         + end(home, "Home", home_pct, p_home < 0.5)
         + "</div>"
-        + rope(p_home, baseline=p_actual if edited else None)
-        + '<div class="scale"><span>100%</span><span>75%</span><span>Even</span>'
-        "<span>75%</span><span>100%</span></div>"
-        f'<div class="verdict"><div>{verdict}</div><div class="delta">{delta}</div></div>'
+        + rope(p_home, baseline=p_before if edited else None)
+        + f'<div class="verdict">{says}</div>'
     )
+
+
+def _form(margin: float) -> str:
+    if abs(margin) < 0.05:
+        return "have broken even"
+    verb = "have outscored opponents" if margin > 0 else "have been outscored"
+    return f"{verb} by {abs(margin):.1f} points a game"
+
+
+def _days(n: int) -> str:
+    return "4 or more days" if n >= 4 else "no days" if n == 0 else f"{n} day{'s' * (n > 1)}"
+
+
+def reasons(prediction, *, neutral: bool) -> str:
+    """Each driver as a sentence, with how hard it pushes and toward whom."""
+    a, h = prediction.away_profile, prediction.home_profile
+    away, home = TEAMS[a.team], TEAMS[h.team]
+    if a.games_played and h.games_played:
+        recent = f"Over their last 10 games, {away} {_form(a.form_margin)}. "
+        recent += f"{home} {_form(h.form_margin)}."
+        season = f"This season, {away} {_form(a.season_margin)}. "
+        season += f"{home} {_form(h.season_margin)}. Home and road records count too."
+    else:
+        recent = season = "Not enough games yet this season."
+    text = {
+        "Team strength (Elo)": (
+            "Team strength",
+            f"{away} are rated {a.elo:.0f} and {home} {h.elo:.0f}. An average team is 1500.",
+        ),
+        "Recent form": ("Recent form", recent),
+        "Season margin": ("The season so far", season),
+        "Rest & schedule": (
+            "Rest",
+            f"{away} have had {_days(a.rest_days)} off and {home} {_days(h.rest_days)}. A busy "
+            "week counts against a team.",
+        ),
+        "Home court & stage": (
+            "Home court",
+            "Neutral court, so nobody gets the home boost." if neutral
+            else f"{home} are at home, and home teams win more often.",
+        ),
+    }  # fmt: skip
+    drivers = sorted(prediction.drivers.items(), key=lambda kv: -abs(kv[1]))
+    longest = max(0.4, *(abs(v) for _, v in drivers))
+    rows = ""
+    for name, pull in drivers:
+        size = abs(pull)
+        title, sentence = text[name]
+        if size < 0.03:
+            push, side = "Hardly matters", "none"
+        else:
+            word = "Slight edge" if size < 0.15 else "Clear edge" if size < 0.4 else "Big edge"
+            push, side = f"{word}: {home if pull > 0 else away}", "home" if pull > 0 else "away"
+        rows += (
+            f'<li class="{side}"><div class="t"><b>{title}</b><span>{push}</span></div>'
+            f'<div class="m"><i style="width:{max(2, 100 * size / longest):.0f}%"></i></div>'
+            f"<p>{sentence}</p></li>"
+        )
+    return f'<ul class="why">{rows}</ul>'
+
+
+def bars(rows: Iterable[tuple[str, float, bool]]) -> str:
+    """Labelled shares of 100%; the flagged row is highlighted."""
+    return '<div class="bars">' + "".join(
+        f'<div class="{"on" if on else ""}"><span>{label}</span><b>{value:.1%}</b>'
+        f'<div class="m"><i style="width:{100 * value:.1f}%"></i></div></div>'
+        for label, value, on in rows
+    ) + "</div>"  # fmt: skip
+
+
+def glossary(items: Iterable[tuple[str, str]]) -> str:
+    return '<dl class="gloss">' + "".join(
+        f"<div><dt>{term}</dt><dd>{text}</dd></div>" for term, text in items
+    ) + "</dl>"  # fmt: skip
 
 
 def table(
@@ -106,41 +171,6 @@ def table(
     )
     header = f"<thead><tr>{cells('th', head)}</tr></thead>" if any(head) else ""
     return f'<div class="scroll"><table class="{css}">{header}<tbody>{body}</tbody></table></div>'
-
-
-def tape(
-    now: tuple[TeamProfile, TeamProfile],
-    actual: tuple[TeamProfile, TeamProfile],
-    edits: tuple[dict, dict],
-) -> str:
-    """Side-by-side comparison. Each pair is (away, home); ``edits`` are the slider overrides."""
-
-    def cell(i: int, field: str, text: str, needs_games: bool = True) -> str:
-        if field in edits[i]:
-            return f'<span class="edited" title="Changed with a slider">{text}</span>'
-        if needs_games and not actual[i].games_played:
-            return '<span class="dim">&ndash;</span>'
-        return text
-
-    def row(label: str, field: str, show, needs_games: bool = True) -> tuple[str, str, str]:
-        away, home = (cell(i, field, show(p), needs_games) for i, p in enumerate(now))
-        return away, label, home
-
-    record = [f"{p.wins}-{p.games_played - p.wins}" for p in actual]
-    venue = [signed(now[0].away_margin), signed(now[1].home_margin)]
-    rows = [
-        (record[0], "Record", record[1]),
-        row("Elo rating", "elo", lambda p: f"{p.elo:.0f}", False),
-        row("Average margin, last 10", "form_margin", lambda p: signed(p.form_margin)),
-        row("Games won, last 10", "form_win_pct", lambda p: f"{p.form_win_pct:.0%}"),
-        row("Average margin, season", "season_margin", lambda p: signed(p.season_margin)),
-        (cell(0, "", venue[0]), "Margin on the road / at home", cell(1, "", venue[1])),
-        row("Full days of rest", "rest_days",
-            lambda p: "4+" if p.rest_days >= 4 else str(p.rest_days), False),
-        row("Games in the last 7 days", "games_last_7", lambda p: str(p.games_last_7), False),
-    ]  # fmt: skip
-    head = (team_name(now[0].team), "", team_name(now[1].team))
-    return table(head, rows, css="grid tape", left=())
 
 
 def game_row(away: str, home: str, p_home: float, *, neutral: bool, playoffs: bool) -> str:

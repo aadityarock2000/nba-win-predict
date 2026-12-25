@@ -18,27 +18,43 @@ if str(HERE) not in sys.path:
 if find_spec("nbawin") is None:  # hosted without installing the package
     sys.path.insert(0, str(HERE.parent / "src"))
 
+import art  # noqa: E402
 import charts  # noqa: E402
 import components as ui  # noqa: E402
 import theme  # noqa: E402
-from nbawin.config import CHAMPION_DIR, RAW_DIR, REPORTS_DIR, season_label, season_of  # noqa: E402
+from nbawin.config import (  # noqa: E402
+    CHAMPION_DIR,
+    FIRST_SEASON,
+    RAW_DIR,
+    REPORTS_DIR,
+    season_label,
+    season_of,
+)
 from nbawin.predictor import ADJUSTABLE, Predictor  # noqa: E402
 from nbawin.slate import live_metrics, read_log, read_schedule  # noqa: E402
 from nbawin.teams import TEAMS  # noqa: E402
 
-# field -> label, step, format
+# field -> label, step, format, explanation
 SLIDERS = {
-    "elo": ("Elo rating", 1, "%d"),
-    "form_margin": ("Average margin, last 10 games", 0.1, "%+.1f"),
-    "season_margin": ("Average margin, whole season", 0.1, "%+.1f"),
-    "rest_days": ("Full days of rest (4 means 4 or more)", 1, "%d"),
-}
+    "rest_days": ("Days of rest", 1, "%d", "Full days off before the game. 4 means 4 or more."),
+    "form_margin": (
+        "Recent form", 0.1, "%+.1f",
+        "Average points won or lost by over the last 10 games. +5 means winning by 5 on average.",
+    ),
+    "elo": (
+        "Team strength", 1, "%d",
+        "A rating that rises with wins and falls with losses. 1500 is average, 1700 is elite.",
+    ),
+}  # fmt: skip
+PLACES = ["Home team's arena", "Neutral court"]
+STAGES = ["Regular season", "Playoffs"]
+REPO = "https://github.com/aadityarock2000/nba-win-predict"
 MODELS = {
-    "home_rate": "Always the home rate",
-    "elo_only": "Elo alone",
+    "home_rate": "Always pick home",
+    "elo_only": "Team rating only (Elo)",
     "logistic": "Logistic regression",
     "lightgbm": "LightGBM",
-    "blend": "Blend",
+    "blend": "LightGBM + logistic blend",
 }
 
 
@@ -61,7 +77,46 @@ def load_predictor(stamp: tuple) -> Predictor:
     return Predictor()
 
 
-# --- Matchup -----------------------------------------------------------------------------
+# --- About -------------------------------------------------------------------------------
+
+
+def about_top(m: dict) -> None:
+    """The headline result, in words a non-technical visitor can use."""
+    test = m["test"]
+    best = test[m["selected"]]["accuracy"]
+    typical = m["validation"][m["selected"]]["accuracy"]
+    html(
+        f'<div class="kpi">{best:.0%}</div>'
+        '<div class="kpi-t">of winners picked correctly</div>'
+        f'<p class="say">That is last season: {m["test_games"]:,} games the model had never seen. '
+        f"Across the five seasons before it, the average was {typical:.0%}, so expect "
+        "roughly two right out of three.</p>"
+    )
+    rows = (
+        ("Always pick the home team", test["home_rate"]["accuracy"], False),
+        ("Pick the higher-rated team", test["elo_only"]["accuracy"], False),
+        ("This model", best, True),
+    )
+    html(ui.bars(rows))
+
+
+def about_more(predictor: Predictor) -> None:
+    first = predictor.history["date"].min().year
+    html(
+        "<h3>What I built</h3>" + art.pipeline() + "<h3>The data</h3>"
+        f'<p class="say"><b>{len(predictor.history):,} real NBA games</b> since {first}, from '
+        "the NBA's stats feed and ESPN. New results are added every morning. The latest game "
+        f"here is from {ui.day(predictor.data_through)}.</p>"
+        '<p class="say">It does not know about injuries, trades or who is resting. If a star is '
+        "out, trust it less.</p>"
+        "<h3>Under the hood</h3>"
+        '<p class="say">LightGBM averaged with logistic regression, tested only on future '
+        "seasons, tracked in MLflow, retrained by GitHub Actions and served with FastAPI. See "
+        f'the How it works tab, or <a href="{REPO}" target="_blank">read the code</a>.</p>'
+    )
+
+
+# --- Predict a game ----------------------------------------------------------------------
 
 
 def default_matchup(predictor: Predictor, today: date) -> tuple[str, str]:
@@ -73,30 +128,83 @@ def default_matchup(predictor: Predictor, today: date) -> tuple[str, str]:
     return away, home
 
 
+def set_matchup(away: str, home: str) -> None:
+    st.session_state.update(away=away, home=home)
+
+
+def choose(side: str, team: str) -> None:
+    """Picking the team already on the other side swaps the two."""
+    other = "home" if side == "away" else "away"
+    if st.session_state[other] == team:
+        st.session_state[other] = st.session_state[side]
+    st.session_state[side] = team
+
+
+@st.dialog("Choose a team", width="large")
+def team_picker(side: str) -> None:
+    html(f'<div class="lede">Tap a team to make it the {side} team.</div>')
+    with st.container(key="tiles"):
+        for team in sorted(TEAMS, key=TEAMS.get):
+            if st.button(TEAMS[team], key=f"tile_{team}", width="stretch"):
+                choose(side, team)
+                st.rerun()
+
+
+def next_games(today: date, count: int = 4) -> None:
+    games = upcoming(today).head(count)
+    if games.empty:
+        return
+    html('<div class="ask">Coming up. Tap a game to load it.</div>')
+    with st.container(key="games"):
+        for g in games.itertuples(index=False):
+            d = date.fromisoformat(str(g.date))
+            picked = (g.away, g.home) == (st.session_state["away"], st.session_state["home"])
+            st.button(
+                f"**{g.away} at {g.home}**  \n{d:%a}, {d:%b} {d.day}",
+                key=f"next_{g.date}_{g.home}",
+                type="primary" if picked else "secondary",
+                on_click=set_matchup,
+                args=(g.away, g.home),
+                width="stretch",
+            )
+
+
+def team_card(side: str, profile) -> None:
+    record = f"{profile.wins} wins, {profile.games_played - profile.wins} losses"
+    note = record if profile.games_played else "No games yet this season"
+    label = f"{side.title()} team  \n**{TEAMS[profile.team]}**  \n{note}  \nTap to change"
+    if st.button(label, key=f"card_{side}", width="stretch"):
+        team_picker(side)
+
+
+def play_date(away: str, home: str, today: date) -> date:
+    """The day these teams next meet this way round, so rest days are right; else today."""
+    games = upcoming(today)
+    match = games[(games["away"] == away) & (games["home"] == home)]
+    return date.fromisoformat(str(match.iloc[0]["date"])) if len(match) else today
+
+
+def slider_key(side: str, field: str, team: str, on: date) -> str:
+    return f"{side}_{field}_{team}_{on}"
+
+
 def start_values(profile) -> dict[str, float]:
     """Slider positions for a team as it stands, rounded to what the slider can show."""
     return {
         field: round(getattr(profile, field), 1 if step < 1 else None)
-        for field, (_, step, _) in SLIDERS.items()
+        for field, (_, step, _, _) in SLIDERS.items()
     }
 
 
-def team_sliders(side: str, profile, today: date) -> dict[str, float]:
+def team_sliders(side: str, profile, on: date) -> dict[str, float]:
     """Draw one team's sliders and return only the values the user changed."""
     start, overrides = start_values(profile), {}
-    if profile.games_played:
-        note = f"{profile.wins}-{profile.games_played - profile.wins} this season"
-    else:
-        note = f"no {season_label(season_of(today))} games yet"
-    html(
-        f'<div class="side"><span class="t">{TEAMS[profile.team]}</span>'
-        f'<span class="r">{side.title()}, {note}</span></div>'
-    )
-    for field, (label, step, fmt) in SLIDERS.items():
-        key = f"{side}_{field}_{profile.team}"
+    html(f'<div class="side">{TEAMS[profile.team]}</div>')
+    for field, (label, step, fmt, hint) in SLIDERS.items():
+        key = slider_key(side, field, profile.team, on)
         low, high = map(type(step), ADJUSTABLE[field])
         st.session_state.setdefault(key, start[field])
-        value = st.slider(label, low, high, step=step, format=fmt, key=key)
+        value = st.slider(label, low, high, step=step, format=fmt, key=key, help=hint)
         if abs(value - start[field]) > step / 2:
             overrides[field] = value
     return overrides
@@ -106,67 +214,76 @@ def reset(positions: dict[str, float]) -> None:
     st.session_state.update(positions)
 
 
-@st.fragment  # moving a slider redraws this view only
-def matchup_view(predictor: Predictor, today: date) -> None:
-    first_away, first_home = default_matchup(predictor, today)
-    codes = sorted(TEAMS, key=TEAMS.get)
-    pick_away, pick_home, options = st.columns([3, 3, 1.6], vertical_alignment="bottom")
-    away = pick_away.selectbox(
-        "Away team", codes, codes.index(first_away), format_func=TEAMS.get, key="away"
-    )
-    home = pick_home.selectbox(
-        "Home team", codes, codes.index(first_home), format_func=TEAMS.get, key="home"
-    )
-    with options.container(key="options"):
-        neutral = st.toggle("Neutral court", key="neutral")
-        playoffs = st.toggle("Playoff game", key="playoffs")
-    if home == away:
-        html(ui.empty("Pick two different teams", "A team cannot play itself."))
-        return
+def play(predictor: Predictor, today: date) -> None:
+    if "home" not in st.session_state:
+        set_matchup(*default_matchup(predictor, today))
+    away, home = st.session_state["away"], st.session_state["home"]
+    html(art.jerseys(away, home))
+    on = play_date(away, home, today)
+    actual = predictor.predict(home, away, on)
 
-    actual = predictor.predict(home, away, today)
+    html('<h2 class="sec">Who wins?</h2><div class="lede">Pick two teams to see the odds.</div>')
+    next_games(today)
+    html('<div class="ask">Or build your own. Tap a card to change the team.</div>')
+    with st.container(key="cards"):
+        team_card("away", actual.away_profile)
+        html('<div class="at">at</div>')
+        team_card("home", actual.home_profile)
+    with st.container(key="filters"):
+        place = st.segmented_control(
+            "Where is it played?", PLACES, default=PLACES[0], required=True, key="place"
+        )
+        stage = st.segmented_control(
+            "What kind of game?", STAGES, default=STAGES[0], required=True, key="stage"
+        )
+    neutral, playoffs = place == PLACES[1], stage == STAGES[1]
+
     # The bar sits above the sliders that drive it, so reserve its place and fill it last.
     # Their shared container is what the bar sticks to while the sliders scroll under it.
     bench = st.container()
     hero = bench.container(key="hero")
-    left, right = bench.columns(2)
-    with left.container(key="away_panel"):
-        away_edits = team_sliders("away", actual.away_profile, today)
-    with right.container(key="home_panel"):
-        home_edits = team_sliders("home", actual.home_profile, today)
-
-    edited = bool(away_edits or home_edits or neutral or playoffs)
-    now = predictor.predict(
-        home, away, today, neutral=neutral, playoffs=playoffs,
-        home_overrides=home_edits, away_overrides=away_edits,
-    )  # fmt: skip
-    with hero:
-        html(ui.hero(away, home, now.home_win_prob, actual.home_win_prob, edited=edited))
-    profiles = (actual.away_profile, actual.home_profile)
-    positions = {
-        f"{side}_{field}_{p.team}": value
-        for side, p in zip(("away", "home"), profiles, strict=True)
-        for field, value in start_values(p).items()
-    } | {"neutral": False, "playoffs": False}
-    st.button("Reset to actual", on_click=reset, args=(positions,), disabled=not edited)
-
-    why, compare = st.columns(2)
-    with why:
+    with bench.expander("What if? Change the teams and watch the odds move"):
         html(
-            ui.section(
-                "What is driving it",
-                "Longer bars pull harder. The numbers are log-odds and add up to the win chance: a "
-                "total of 0 is an even game, and near there 0.10 is worth about 2.5 points.",
-            )
+            '<div class="lede">Try a tired home team: drag its days of rest to 0. The dashed line '
+            "marks the odds before your changes.</div>"
         )
-        plot(charts.drivers(now.drivers, away, home), "drivers")
-    with compare:
-        note = "Underlined values were changed with a slider. " if away_edits or home_edits else ""
-        if not all(p.games_played for p in profiles):
-            note += "A dash means no games this season, so there is nothing to average yet."
-        html(ui.section("Side by side", note))
-        tale = ui.tape((now.away_profile, now.home_profile), profiles, (away_edits, home_edits))
-        html(f'<div class="panel">{tale}</div>')
+        left, right = st.columns(2)
+        with left.container(key="away_panel"):
+            away_edits = team_sliders("away", actual.away_profile, on)
+        with right.container(key="home_panel"):
+            home_edits = team_sliders("home", actual.home_profile, on)
+        positions = {
+            slider_key(side, field, p.team, on): value
+            for side, p in (("away", actual.away_profile), ("home", actual.home_profile))
+            for field, value in start_values(p).items()
+        }
+        edited = bool(away_edits or home_edits)
+        st.button("Undo my changes", key="undo", on_click=reset, args=(positions,),
+                  disabled=not edited)  # fmt: skip
+
+    context = {"neutral": neutral, "playoffs": playoffs}
+    before = predictor.predict(home, away, on, **context)
+    now = predictor.predict(
+        home, away, on, **context, home_overrides=home_edits, away_overrides=away_edits
+    )
+    with hero:
+        html(ui.hero(away, home, now.home_win_prob, before.home_win_prob, edited=edited))
+
+    html(ui.section("Why?", "What the model looked at, from the biggest push to the smallest."))
+    html(ui.reasons(now, neutral=neutral))
+
+
+@st.fragment  # moving a slider redraws this view only
+def predict_view(predictor: Predictor, today: date) -> None:
+    report = test_report()
+    with st.container(key="page"):
+        with st.container(key="about_top"):
+            if report:
+                about_top(report)
+        with st.container(key="play"):
+            play(predictor, today)
+        with st.container(key="about_more"):
+            about_more(predictor)
 
 
 # --- Slate -------------------------------------------------------------------------------
@@ -183,7 +300,13 @@ def test_report() -> dict | None:
 
 
 def slate_view(predictor: Predictor, today: date) -> None:
-    html(ui.section("Upcoming games", "Away on the left. The knot sits nearer the likely winner."))
+    html(
+        ui.section(
+            "This week's games",
+            "Away team on the left, home team on the right. The marker leans toward the team "
+            "more likely to win.",
+        )
+    )
     games = upcoming(today)
     if games.empty:
         html(
@@ -208,9 +331,9 @@ def slate_view(predictor: Predictor, today: date) -> None:
 
     html(
         ui.section(
-            "Live track record",
-            "Each prediction is saved before the game and never edited afterwards. Finished "
-            "games are scored here.",
+            "How is it doing this season?",
+            "Every prediction is saved before the game and never edited. Once the game is over, "
+            "it is scored here.",
         )
     )
     log = read_log()
@@ -220,7 +343,7 @@ def slate_view(predictor: Predictor, today: date) -> None:
             ui.empty(
                 "No finished predictions yet",
                 "The record starts with the first game that was predicted ahead of time. For "
-                "results on past seasons, see the Model report.",
+                "results on past seasons, see How it works.",
             )
         )
         return
@@ -230,8 +353,12 @@ def slate_view(predictor: Predictor, today: date) -> None:
         test = report["test"][report["selected"]] if report else {}
         for label, k, fmt, hint in (
             ("Winners picked", "accuracy", ".1%", ""),
-            ("Log loss", "log_loss", ".3f", ", lower is better"),
-            ("Brier score", "brier", ".3f", ", lower is better"),
+            (
+                "Average miss (log loss)",
+                "log_loss",
+                ".3f",
+                ". Lower is better",
+            ),
         ):
             note = f"{test[k]:{fmt}} in testing{hint}" if test else ""
             items.append((label, f"{live[k]:{fmt}}", note))
@@ -276,7 +403,12 @@ def ratings_view(predictor: Predictor, stamp: tuple, today: date) -> None:
     with ranks:
         ranking(profiles, season_label(season_of(today)))
     with trend:
-        html(ui.section("Season trend", "Rating after each game. Compare up to four teams."))
+        html(
+            ui.section(
+                "How a season unfolds",
+                "Each line is a team's rating after every game. Compare up to four.",
+            )
+        )
         trace = elo_trace(stamp)
         pick, when = st.columns([3, 1.3])
         chosen = pick.multiselect(
@@ -313,13 +445,13 @@ def ranking(profiles: list, season: str) -> None:
     )
     html(
         ui.section(
-            "Power ranking",
-            "Elo rises with every win, more for a big one or one over a strong team. An average "
-            f"team sits at 1500.{carried}",
+            "Team rankings",
+            "The strength rating (Elo) rises with every win, more for a big win or one over a "
+            f"strong team. An average team sits at 1500.{carried}",
         )
     )
     spread = max(abs(p.elo - 1500) for p in profiles)
-    head = ["", "Team", "Elo", "vs. average"]
+    head = ["", "Team", "Rating", "vs. average"]
     rows = [
         [str(i), ui.team_name(p.team), f"{p.elo:.0f}", ui.elo_bar(p.elo, spread)]
         for i, p in enumerate(profiles, 1)
@@ -335,7 +467,8 @@ def ranking(profiles: list, season: str) -> None:
 
 
 def in_prose(model: str) -> str:
-    return MODELS[model].replace("Logistic", "logistic").replace("Blend", "blend")
+    name = MODELS[model]
+    return name if name.startswith("LightGBM") else name[0].lower() + name[1:]
 
 
 def verdict(m: dict) -> str:
@@ -390,9 +523,31 @@ def report_view(predictor: Predictor) -> None:
     if m is None:
         html(ui.empty("No report yet", "Train the model to create reports/metrics.json."))
         return
-    html(ui.section("How good is it?", verdict(m)))
-    head = ("Model", "Validation<br>log loss", "Test<br>log loss", "Test<br>Brier",
-            "Winners<br>picked", "Test<br>AUC", "Calibration<br>error")  # fmt: skip
+    html(
+        ui.section(
+            "Tested only on the future",
+            "A model that has seen the answers looks brilliant. So every season is predicted by a "
+            "model that learned only from earlier ones, and the last full season was kept back "
+            "for the final score.",
+        )
+    )
+    live = season_of(predictor.data_through)
+    html(art.timeline(FIRST_SEASON, m["validation_seasons"], m["test_season"], live))
+    html(ui.section("What it looks at", "Nine numbers per game, all known before tip-off."))
+    html(
+        ui.glossary(
+            (
+                ("Team strength", "Elo rating: goes up with wins, down with losses."),
+                ("Recent form", "Average winning or losing margin over the last 10 games."),
+                ("Season margin", "The same average for the whole season, and for home and road."),
+                ("Rest and schedule", "Days off for each team, and games in the last week."),
+                ("Setting", "Home or neutral court, regular season or playoffs."),
+            )
+        )
+    )
+    html(ui.section("Which model won?", verdict(m)))
+    head = ("Model", "Choosing<br>log loss", "Exam<br>log loss", "Exam<br>Brier",
+            "Winners<br>picked", "Exam<br>AUC", "Calibration<br>error")  # fmt: skip
     rows = [
         (MODELS[name], f"{m['validation'][name]['log_loss']:.4f}", f"{t['log_loss']:.4f}",
          f"{t['brier']:.4f}", f"{t['accuracy']:.1%}", f"{t['auc']:.3f}", f"{t['ece']:.3f}")
@@ -402,11 +557,19 @@ def report_view(predictor: Predictor) -> None:
     grid = ui.table(head, rows, css="grid models", on=list(m["test"]).index(m["selected"]))
     html(f'<div class="panel">{grid}</div>')
     html(
-        '<div class="notice">The highlighted model is the one in use, chosen on validation: '
-        f"{season_label(first)} to {season_label(last)}, each season predicted using only earlier "
-        "ones. For log loss, Brier and calibration error, lower is better. For AUC, higher is "
-        "better and 0.5 is guessing.</div>"
-    )
+        ui.glossary(
+            (
+                ("Log loss", "How far off the percentages were. Confident misses cost the most. "
+                 "Lower is better, and a coin flip scores 0.693."),
+                ("Brier", "Another measure of how far off the percentages were. Lower is better."),
+                ("AUC", "How well it tells winners from losers. 0.5 is guessing, 1 is perfect."),
+                ("Calibration error", "The gap between what it said and what happened. A 3-point "
+                 "gap shows as 0.03."),
+                ("Choosing and exam", f"Choosing is {season_label(first)} to "
+                 f"{season_label(last)}. Exam is {season_label(m['test_season'])}."),
+            )
+        )
+    )  # fmt: skip
 
     left, right = st.columns(2)
     with left:
@@ -433,20 +596,21 @@ def report_view(predictor: Predictor) -> None:
     with left:
         html(
             ui.section(
-                "Lead over the alternatives",
-                "Difference in test log loss, with its 95% interval. An interval that crosses "
-                "zero is a tie.",
+                "Is the lead real?",
+                "Difference in log loss against each alternative. The line is the 95% range: if it "
+                "crosses zero, call it a tie.",
             )
         )
         rivals = {k: v for k, v in m["test_log_loss_vs"].items() if k != "home_rate"}
         plot(charts.versus(rivals, MODELS), "versus")
-        html(
-            '<div class="notice"><b>What it does not know:</b> injuries, lineups, trades and '
-            "betting odds. It sees results, dates and venues only.</div>"
-        )
     with right:
         meta = predictor.meta
-        html(ui.section("Model card", "Refitted on every finished game up to the training date."))
+        html(
+            ui.section(
+                "The model in use today",
+                "Retrained on every game up to its training date.",
+            )
+        )
         card = [
             ("Recipe", MODELS.get(meta["kind"], meta["kind"])),
             ("Version", predictor.version),
@@ -472,11 +636,8 @@ def report_view(predictor: Predictor) -> None:
 def header(predictor: Predictor, today: date) -> None:
     through = predictor.data_through
     html(
-        '<div class="mast"><div><div class="name">Scouting Terminal</div>'
-        '<div class="sub">NBA win probability for any matchup</div></div><div class="facts">'
-        f'<div class="fact"><div class="k">Data through</div><div class="v">{ui.day(through)}'
-        '</div></div><div class="fact"><div class="k">Model</div>'
-        f'<div class="v">{predictor.version}</div></div></div></div>'
+        '<div class="mast"><h1>Scouting Terminal</h1>'
+        '<div class="sub">A machine-learning model that predicts who wins NBA games</div></div>'
     )
     season = season_of(today)
     if season_of(through) < season:
@@ -495,9 +656,10 @@ def main() -> None:
     today, stamp = date.today(), data_stamp()
     predictor = load_predictor(stamp)
     header(predictor, today)
-    matchup, slate, ratings, report = st.tabs(["Matchup", "Slate", "Ratings", "Model report"])
-    with matchup:
-        matchup_view(predictor, today)
+    tabs = ["Predict a game", "This week's games", "Team rankings", "How it works"]
+    predict, slate, ratings, report = st.tabs(tabs)
+    with predict:
+        predict_view(predictor, today)
     with slate:
         slate_view(predictor, today)
     with ratings:

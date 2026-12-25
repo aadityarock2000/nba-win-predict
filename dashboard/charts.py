@@ -49,45 +49,6 @@ def _directions(fig: go.Figure, left: str, right: str) -> None:
         )  # fmt: skip
 
 
-def drivers(values: dict[str, float], away: str, home: str) -> go.Figure:
-    """Diverging bars: left pulls toward the away side, right toward home."""
-    x = np.array(list(values.values()))
-    shown = [f"{abs(v):.2f}" if abs(v) >= 0.005 else "0" for v in x]
-    hover = [
-        f"{name}<br>" + (f"{s} toward {home if v > 0 else away}" if s != "0" else "No pull")
-        for name, s, v in zip(values, shown, x, strict=True)
-    ]
-    fig = go.Figure(
-        go.Bar(
-            x=x,
-            y=list(range(len(x))),
-            orientation="h",
-            width=0.3,
-            marker={"color": np.where(x > 0, theme.HOME, theme.AWAY), "cornerradius": 4},
-            text=shown,
-            textposition="outside",
-            textangle=0,
-            textfont={"family": theme.MONO, "size": 13, "color": theme.INK},
-            cliponaxis=False,
-            customdata=hover,
-            hovertemplate="%{customdata}<extra></extra>",
-        )
-    )
-    for i, name in enumerate(values):
-        fig.add_annotation(
-            text=name, x=0, xref="paper", xanchor="left", y=i - 0.38, showarrow=False,
-            font={"size": 14, "color": theme.INK},
-        )  # fmt: skip
-    # The floor keeps near-zero pulls looking small instead of filling the panel.
-    limit = max(0.5, float(np.abs(x).max())) * 1.22
-    _style(fig, 62 * len(values) + 50, t=38)
-    fig.update_xaxes(range=[-limit, limit], visible=False)
-    fig.update_yaxes(range=[len(values) - 0.6, -0.68], visible=False)
-    fig.add_vline(x=0, line={"color": theme.MUTED, "width": 1})
-    _directions(fig, f"Toward {away} (away)", f"Toward {home} (home)")
-    return fig
-
-
 def elo_trend(trace: pd.DataFrame, colours: dict[str, str]) -> go.Figure:
     """One line per team; ``trace`` has date, team, rating."""
     fig = go.Figure()

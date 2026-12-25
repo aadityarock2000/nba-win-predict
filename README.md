@@ -7,7 +7,7 @@ Pre-game win probabilities for any NBA matchup, from a pipeline that pulls resul
 
 **[Open the dashboard](https://aadityarock2000.github.io/nba-win-predict/)**. It runs in your browser, so the first load takes up to a minute.
 
-![Matchup view: a tug-of-war win probability bar with team sliders](docs/img/matchup.png)
+![Dashboard: model accuracy on the left, team cards and a tug-of-war win probability bar on the right](docs/img/matchup.png)
 
 ## Results
 

@@ -99,6 +99,8 @@ FastAPI loads the champion once at startup. `POST /predict` returns the probabil
 
 ## 7. Dashboard and hosting
 
+The page is written for someone who has never seen a model. It opens with measured accuracy and what the data is, then two team cards to tap and two filters. Every number comes with a sentence saying what it means. Sliders sit behind "What if?", and metrics such as log-loss are explained in the How it works tab.
+
 Streamlit, compiled to run in the browser with stlite and Pyodide, and hosted on GitHub Pages. There is no server to pay for or wake up. The cost is a slow first load, because the browser downloads a Python runtime. The same app also runs normally with `streamlit run` or Docker.
 
 ## 8. Tests, CI and containers
