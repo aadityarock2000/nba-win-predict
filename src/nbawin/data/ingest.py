@@ -109,9 +109,19 @@ def backfill(today: date, first: int = FIRST_SEASON, source: str = "auto") -> di
     return added
 
 
+def last_stored_day() -> date | None:
+    files = sorted(RAW_DIR.glob("games_*.csv"))
+    return date.fromisoformat(pd.read_csv(files[-1])["date"].max()) if files else None
+
+
 def refresh(today: date, lookback: int = 10, lookahead: int = 7) -> int:
-    """Nightly update: re-read recent days (late corrections included) and the next week."""
-    window = fetch_espn(today - timedelta(days=lookback), today + timedelta(days=lookahead))
+    """Nightly update: results since the last stored game, and the next week's schedule.
+
+    The window reaches at least ``lookback`` days back to pick up late corrections, and further
+    if earlier runs were missed.
+    """
+    start = min(today, last_stored_day() or today) - timedelta(days=lookback)
+    window = fetch_espn(start, today + timedelta(days=lookahead))
     added = 0
     for season, games in window.groupby("season"):
         added += write_season(int(season), games)

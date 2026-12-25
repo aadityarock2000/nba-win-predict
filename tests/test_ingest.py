@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from nbawin.config import season_of
-from nbawin.data import ingest
+from nbawin.data import ingest, sources
 from nbawin.data.archive import games_from_events
 from nbawin.data.sources import COLUMNS, parse_espn_event, parse_nba_log
 from nbawin.data.store import load_games
@@ -127,3 +127,23 @@ def test_committed_history_is_complete():
     won = regular["home"].where(regular["home_pts"] > regular["away_pts"], regular["away"])
     wins = won.groupby([regular["season"], won]).size()
     assert wins[2015, "GSW"] == 73 and wins[2015, "PHI"] == 10 and wins[2023, "BOS"] == 64
+
+
+def test_espn_is_read_by_month_and_trimmed(monkeypatch):
+    asked = []
+
+    def fake(url, params):
+        asked.append(params["dates"])
+        return {"events": [espn_event(when=f"2026-12-{d}T20:00Z") for d in ("05", "25")]}
+
+    monkeypatch.setattr(sources, "_get_json", fake)
+    out = sources.fetch_espn(date(2026, 12, 20), date(2027, 1, 2))
+    assert asked == ["202612", "202701"]
+    assert set(out["date"]) == {"2026-12-25"}
+
+
+def test_truncated_espn_response_is_an_error(monkeypatch):
+    full = {"events": [espn_event()] * sources.ESPN_LIMIT}
+    monkeypatch.setattr(sources, "_get_json", lambda *_: full)
+    with pytest.raises(sources.SourceError, match="limit"):
+        sources.fetch_espn(date(2026, 12, 1), date(2026, 12, 2))

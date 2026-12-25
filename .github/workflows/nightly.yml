@@ -45,7 +45,8 @@ jobs:
 
       - name: Retrain
         run: |
-          if [ "$FULL_TRAIN" = "true" ]; then nbawin train; else nbawin retrain; fi \
+          # With no store yet (first ever run), a full training run creates it.
+          if [ "$FULL_TRAIN" = "true" ] || [ ! -f mlflow.db ]; then nbawin train; else nbawin retrain; fi \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Log predictions and settle past ones

@@ -18,12 +18,16 @@ def log_odds(p):
     return log(p / (1 - p))
 
 
-def test_drivers_add_up_to_the_prediction(predictor):
-    """Explanations are exact: they sum to the gap from an even neutral-court game."""
-    a = predictor.predict("OKC", "WAS")
-    b = predictor.predict("DEN", "BOS", neutral=True)
-    gap = log_odds(a.home_win_prob) - log_odds(b.home_win_prob)
-    assert sum(a.drivers.values()) - sum(b.drivers.values()) == pytest.approx(gap)
+@pytest.mark.parametrize("neutral", [False, True])
+def test_drivers_add_up_to_the_prediction(predictor, neutral):
+    p = predictor.predict("OKC", "WAS", neutral=neutral)
+    assert sum(p.drivers.values()) == pytest.approx(log_odds(p.home_win_prob))
+
+
+def test_neutral_games_do_not_depend_on_listing_order(predictor):
+    one = predictor.predict("OKC", "WAS", neutral=True).home_win_prob
+    other = predictor.predict("WAS", "OKC", neutral=True).away_win_prob
+    assert one == pytest.approx(other)
 
 
 @pytest.mark.parametrize(

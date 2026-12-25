@@ -1,0 +1,21 @@
+# docker compose up                      API on :8000, dashboard on :8501
+# docker compose --profile mlflow up     plus the MLflow UI on :5000 (run `nbawin train` first)
+services:
+  api:
+    build: { context: ., target: api }
+    ports: ["8000:8000"]
+
+  dashboard:
+    build: { context: ., target: dashboard }
+    ports: ["8501:8501"]
+
+  mlflow:
+    profiles: [mlflow]
+    image: ghcr.io/mlflow/mlflow:v3.19.0
+    # Runs store absolute artifact paths, so the repo is mounted at the same path as on the host.
+    working_dir: ${PWD}
+    volumes:
+      - ./mlflow.db:${PWD}/mlflow.db
+      - ./mlartifacts:${PWD}/mlartifacts:ro
+    command: mlflow ui --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:///mlflow.db
+    ports: ["5000:5000"]

@@ -25,6 +25,7 @@ log = logging.getLogger(__name__)
 
 EASTERN = ZoneInfo("America/New_York")
 ESPN_URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard"
+ESPN_LIMIT = 500  # events per response; a full month has about 240
 ESPN_STAGE = {2: "regular", 3: "playoffs", 5: "playin"}
 NBA_STAGE = {"Regular Season": "regular", "PlayIn": "playin", "Playoffs": "playoffs"}
 
@@ -83,21 +84,28 @@ def parse_espn_event(event: dict) -> dict | None:
     }
 
 
-def _windows(start: date, end: date, days: int = 14) -> Iterator[tuple[date, date]]:
-    while start <= end:
-        stop = min(start + timedelta(days=days - 1), end)
-        yield start, stop
-        start = stop + timedelta(days=1)
+def _months(start: date, end: date) -> Iterator[date]:
+    month = start.replace(day=1)
+    while month <= end:
+        yield month
+        month = (month + timedelta(days=32)).replace(day=1)
 
 
 def fetch_espn(start: date, end: date) -> pd.DataFrame:
-    """All games (played and scheduled) between two dates, inclusive."""
+    """All games (played and scheduled) between two dates, inclusive.
+
+    The endpoint accepts a whole month (YYYYMM) but answers 400 to a day range, so this reads
+    whole months and trims.
+    """
     rows = []
-    for lo, hi in _windows(start, end):
-        payload = _get_json(ESPN_URL, {"dates": f"{lo:%Y%m%d}-{hi:%Y%m%d}", "limit": 500})
-        rows += [row for e in payload.get("events", []) if (row := parse_espn_event(e))]
-        time.sleep(0.2)
-    return pd.DataFrame(rows, columns=COLUMNS)
+    for month in _months(start, end):
+        events = _get_json(ESPN_URL, {"dates": f"{month:%Y%m}", "limit": ESPN_LIMIT})["events"]
+        if len(events) >= ESPN_LIMIT:
+            raise SourceError(f"ESPN response for {month:%Y-%m} hit the {ESPN_LIMIT}-event limit")
+        rows += [row for e in events if (row := parse_espn_event(e))]
+    games = pd.DataFrame(rows, columns=COLUMNS)
+    in_range = games["date"].between(start.isoformat(), end.isoformat())
+    return games[in_range].reset_index(drop=True)
 
 
 # --- stats.nba.com -----------------------------------------------------------------------

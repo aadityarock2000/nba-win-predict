@@ -1,0 +1,10 @@
+# Render blueprint: New > Blueprint, pick this repo. Every push to the default branch redeploys,
+# including the nightly data commit, which is how the live API stays current.
+services:
+  - type: web
+    name: nba-win-predict-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeployTrigger: commit

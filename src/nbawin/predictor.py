@@ -41,7 +41,7 @@ class Prediction:
     away: str
     date: date
     home_win_prob: float
-    drivers: dict[str, float]  # log-odds toward the home side, relative to an even matchup
+    drivers: dict[str, float]  # log-odds toward the home side; they sum to the prediction
     home_profile: TeamProfile
     away_profile: TeamProfile
     model_version: str
@@ -59,6 +59,8 @@ class Predictor:
         self.meta = json.loads((champion_dir / "metadata.json").read_text())
         games = load_games() if games is None else games
         self.history, self.ledger = replay(games)
+        # The date tells apart versions from registries that were rebuilt from scratch.
+        self.version = f"{self.meta['version']}@{self.meta['trained_through']}"
         self.data_through: date = games["date"].max().date()
 
     def profile(self, team: str, on: date | None = None) -> TeamProfile:
@@ -90,20 +92,30 @@ class Predictor:
         on = max(on or date.today(), self.data_through + timedelta(days=1))
         h = _apply(self.profile(home, on), home_overrides)
         a = _apply(self.profile(away, on), away_overrides)
-        x = pd.DataFrame([matchup_features(h, a, neutral, playoffs)])
-        even = pd.DataFrame([_even_matchup()])
-        # Report contributions against a neutral-court game between identical teams, so that
-        # "home court" shows its full effect instead of its deviation from the training mean.
-        parts = self.model.contributions(pd.concat([x, even], ignore_index=True))
-        delta = dict(zip([*FEATURES, "base"], parts[0] - parts[1], strict=True))
-        drivers = {name: float(sum(delta[f] for f in cols)) for name, cols in DRIVERS.items()}
-        p = float(1 / (1 + np.exp(-parts[0].sum())))
-        return Prediction(home, away, on, p, drivers, h, a, str(self.meta["version"]))
+        logit, by_feature = self._explain(h, a, neutral, playoffs)
+        drivers = {name: float(sum(by_feature[f] for f in cols)) for name, cols in DRIVERS.items()}
+        p = float(1 / (1 + np.exp(-logit)))
+        return Prediction(home, away, on, p, drivers, h, a, self.version)
 
-
-def _even_matchup() -> dict[str, float]:
-    twin = TeamProfile("X")
-    return matchup_features(twin, twin, neutral=True)
+    def _explain(
+        self, h: TeamProfile, a: TeamProfile, neutral: bool, playoffs: bool
+    ) -> tuple[float, dict[str, float]]:
+        """Log-odds of a home win and each feature's share of it; the shares sum to the total."""
+        if neutral:
+            # Neither side is really at home, so average both ways of listing the game. Equal
+            # teams then come out at exactly 50%.
+            pair = [matchup_features(h, a, True, playoffs), matchup_features(a, h, True, playoffs)]
+            listed, swapped = self.model.contributions(pd.DataFrame(pair))
+            shares = (listed - swapped) / 2
+            return float(shares.sum()), dict(zip(FEATURES, shares, strict=False))
+        twin = TeamProfile("X")
+        pair = [matchup_features(h, a, False, playoffs), matchup_features(twin, twin, neutral=True)]
+        actual, even = self.model.contributions(pd.DataFrame(pair))
+        # Measured against an even neutral game, so home court shows its whole effect. What that
+        # reference game itself carries is the tilt toward listed hosts: home advantage too.
+        shares = dict(zip(FEATURES, actual - even, strict=False))
+        shares["home_court"] += float(even.sum())
+        return float(actual.sum()), shares
 
 
 def _apply(profile: TeamProfile, overrides: dict | None) -> TeamProfile:
