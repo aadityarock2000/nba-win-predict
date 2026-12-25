@@ -15,7 +15,7 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="nbawin", description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("backfill", help="download every season")
-    p.add_argument("--source", choices=["auto", "nba_api", "espn"], default="auto")
+    p.add_argument("--source", choices=["auto", "archive", "nba_api", "espn"], default="auto")
     sub.add_parser("refresh", help="pull recent results and the upcoming schedule")
     args = parser.parse_args(argv)
 

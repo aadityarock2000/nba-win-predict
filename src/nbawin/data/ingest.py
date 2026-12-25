@@ -13,6 +13,7 @@ from pathlib import Path
 import pandas as pd
 
 from nbawin.config import FIRST_SEASON, RAW_DIR, SCHEDULE_PATH, season_of
+from nbawin.data.archive import LAST_COMPLETE_SEASON, fetch_archive
 from nbawin.data.sources import COLUMNS, SourceError, fetch_espn, fetch_nba_api
 
 log = logging.getLogger(__name__)
@@ -53,16 +54,27 @@ def season_window(season: int) -> tuple[date, date]:
 
 
 def fetch_season(season: int, today: date, source: str = "auto") -> pd.DataFrame:
-    """Completed and upcoming games for one season, trying the league's feed first."""
-    if source in {"auto", "nba_api"}:
-        try:
-            return fetch_nba_api(season)
-        except SourceError as exc:
-            if source == "nba_api":
-                raise
-            log.warning("nba_api unavailable, falling back to ESPN: %s", exc)
+    """One season from the named source, or from the first that answers.
+
+    ``auto`` order: the GitHub-hosted archive for finished seasons, then the league's own feed,
+    then ESPN.
+    """
     start, end = season_window(season)
-    return fetch_espn(start, min(end, today))
+    fetchers = {
+        "archive": lambda: fetch_archive(season),
+        "nba_api": lambda: fetch_nba_api(season),
+        "espn": lambda: fetch_espn(start, min(end, today)),
+    }
+    if source != "auto":
+        return fetchers[source]()
+    if season > LAST_COMPLETE_SEASON:
+        del fetchers["archive"]
+    for name, fetch in fetchers.items():
+        try:
+            return fetch()
+        except SourceError as exc:
+            log.warning("%s unavailable: %s", name, exc)
+    raise SourceError(f"every source failed for season {season}")
 
 
 def write_season(season: int, games: pd.DataFrame, raw_dir: Path = RAW_DIR) -> int:
@@ -82,14 +94,18 @@ def write_season(season: int, games: pd.DataFrame, raw_dir: Path = RAW_DIR) -> i
 
 
 def backfill(today: date, first: int = FIRST_SEASON, source: str = "auto") -> dict[int, int]:
-    """Fetch every season from scratch."""
+    """Fetch every season; returns rows added per season. Re-running is a no-op."""
     added = {}
     for season in range(first, season_of(today) + 1):
-        added[season] = write_season(season, fetch_season(season, today, source))
+        try:
+            added[season] = write_season(season, fetch_season(season, today, source))
+        except SourceError as exc:
+            # History is still usable without the season in progress; the nightly job adds it.
+            if season != season_of(today):
+                raise
+            log.error("season in progress skipped: %s", exc)
+            continue
         log.info("season %s: %+d games", season, added[season])
-        if source == "auto":  # one failed probe is enough; do not pay the timeout per season
-            sources = set(pd.read_csv(RAW_DIR / f"games_{season}.csv")["source"])
-            source = "espn" if "espn" in sources else "auto"
     return added
 
 

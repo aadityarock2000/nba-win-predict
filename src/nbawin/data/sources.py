@@ -1,6 +1,6 @@
 """Adapters for public NBA data.
 
-Two independent sources produce the same schema:
+Live sources, both producing the same schema (bulk history lives in ``archive``):
 
 * ``nba_api`` (stats.nba.com) - the league's own logs. It drops traffic from many cloud IP
   ranges, so it is dependable on a laptop and unreliable on a CI runner.
