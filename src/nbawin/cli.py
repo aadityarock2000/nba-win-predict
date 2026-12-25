@@ -7,8 +7,9 @@ import json
 import logging
 from datetime import datetime
 
-from nbawin.data import ingest
-from nbawin.data.sources import EASTERN
+from nbawin.config import season_of
+from nbawin.data import ingest, players
+from nbawin.data.sources import EASTERN, SourceError
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -17,7 +18,8 @@ def main(argv: list[str] | None = None) -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("backfill", help="download every season")
     p.add_argument("--source", choices=["auto", "archive", "nba_api", "espn"], default="auto")
-    sub.add_parser("refresh", help="pull recent results and the upcoming schedule")
+    sub.add_parser("players", help="download box scores of every season (about 15 minutes)")
+    sub.add_parser("refresh", help="pull recent results, box scores, injuries and the schedule")
     sub.add_parser("train", help="full validate / test / refit / publish run")
     p = sub.add_parser("retrain", help="in-season retrain behind the promotion gate")
     p.add_argument("--min-fresh", type=int, default=None, help="fresh games required")
@@ -27,8 +29,20 @@ def main(argv: list[str] | None = None) -> None:
     today = datetime.now(EASTERN).date()
     if args.cmd == "backfill":
         print(ingest.backfill(today, source=args.source))
+    elif args.cmd == "players":
+        players.backfill(today)
     elif args.cmd == "refresh":
         print(f"{ingest.refresh(today):+d} games")
+        # Player data improves a prediction but is not required for one, so an ESPN hiccup here
+        # must not cost a night of results. Without a fresh report the return curve takes over.
+        for what, job in (
+            ("box scores", lambda: players.update_season(season_of(today), today)),
+            ("injured players", lambda: players.update_injuries(today)),
+        ):
+            try:
+                print(f"{job():+d} {what}")
+            except (SourceError, KeyError, ValueError) as exc:
+                logging.warning("%s not updated: %s", what, exc)
     elif args.cmd == "train":
         from nbawin.models.train import train
 

@@ -88,6 +88,37 @@ def _days(n: int) -> str:
     return "4 or more days" if n >= 4 else "no days" if n == 0 else f"{n} day{'s' * (n > 1)}"
 
 
+def _names(absences) -> str:
+    listed = [
+        escape(a.name) + (" (questionable)" if a.status == "Day-To-Day" else "") for a in absences
+    ]
+    return " and ".join(filter(None, [", ".join(listed[:-1]), listed[-1]]))
+
+
+def missing(prediction, *, reported: bool) -> str:
+    """Who is hurt on each side, and what the trial model makes of it."""
+    if not reported:
+        return ""
+    sides = (
+        (TEAMS[prediction.away], prediction.away_absences),
+        (TEAMS[prediction.home], prediction.home_absences),
+    )
+    rows = "".join(
+        f"<p><b>{team}</b> {_names(out) if out else 'No regulars listed as hurt'}</p>"
+        for team, out in sides
+    )
+    note = ""
+    if prediction.trial_home_win_prob is not None:
+        p = prediction.trial_home_win_prob
+        side = prediction.home if p >= 0.5 else prediction.away
+        note = (
+            "<p>The odds above do not count injuries. A test version that does gives "
+            f"{TEAMS[side]} {max(p, 1 - p):.1%}. It takes over only if its live record is "
+            "better.</p>"
+        )
+    return f'<div class="hurt"><div class="side">Out or doubtful</div>{rows}{note}</div>'
+
+
 def reasons(prediction, *, neutral: bool) -> str:
     """Each driver as a sentence, with how hard it pushes and toward whom."""
     a, h = prediction.away_profile, prediction.home_profile

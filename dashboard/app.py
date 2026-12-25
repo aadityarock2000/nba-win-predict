@@ -68,7 +68,7 @@ def plot(fig, key: str) -> None:
 
 def data_stamp() -> tuple:
     """Changes when the nightly job publishes, so a long-lived server picks up new data."""
-    files = [*sorted(RAW_DIR.glob("games_*.csv")), CHAMPION_DIR / "metadata.json"]
+    files = [*sorted(RAW_DIR.glob("*.csv")), CHAMPION_DIR / "metadata.json"]
     return tuple((f.name, f.stat().st_mtime) for f in files)
 
 
@@ -107,8 +107,9 @@ def about_more(predictor: Predictor) -> None:
         f'<p class="say"><b>{len(predictor.history):,} real NBA games</b> since {first}, from '
         "the NBA's stats feed and ESPN. New results are added every morning. The latest game "
         f"here is from {ui.day(predictor.data_through)}.</p>"
-        '<p class="say">It does not know about injuries, trades or who is resting. If a star is '
-        "out, trust it less.</p>"
+        '<p class="say">The main odds do not count injuries or trades. I tested adding them, and '
+        "on past seasons the gain was too small to trust. So a version that reads each morning's "
+        "injury list now runs beside it, and the better live record wins.</p>"
         "<h3>Under the hood</h3>"
         '<p class="say">LightGBM averaged with logistic regression, tested only on future '
         "seasons, tracked in MLflow, retrained by GitHub Actions and served with FastAPI. See "
@@ -268,6 +269,7 @@ def play(predictor: Predictor, today: date) -> None:
     )
     with hero:
         html(ui.hero(away, home, now.home_win_prob, before.home_win_prob, edited=edited))
+    html(ui.missing(now, reported=predictor.injury_date is not None))
 
     html(ui.section("Why?", "What the model looked at, from the biggest push to the smallest."))
     html(ui.reasons(now, neutral=neutral))

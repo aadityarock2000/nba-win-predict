@@ -27,7 +27,7 @@ How to read this:
 - **Logistic regression, LightGBM and the blend are statistically tied.** The blend was chosen on validation log-loss, not because it is clearly better.
 - **2025-26 was an easy season to predict.** Average validation accuracy over the five earlier seasons was 64.5%, which is the safer number to expect.
 - **This season is harder.** Trained only through 2025-26, the blend has a log-loss of 0.634 and 64.5% accuracy on the first 453 games of 2026-27. Elo alone has 0.646 and 62.9%.
-- **The model does not know who is injured or resting.** That is its largest blind spot.
+- **The main model does not count injuries, on purpose.** I built a version that does. On seven unseen seasons (8,190 games) it improved log-loss by only 0.0004, with a 95% interval that includes zero, so it was not promoted. The limit is data: told who actually played, the same model gains 0.0051. It now runs as a live trial on each morning's injury report. See [docs/DESIGN.md](docs/DESIGN.md#player-availability-a-live-trial).
 
 ## How it works
 
@@ -35,15 +35,15 @@ How to read this:
 flowchart LR
   subgraph Sources
     A[stats.nba.com archive<br/>11 seasons]
-    B[ESPN scoreboard<br/>daily results and schedule]
+    B[ESPN<br/>results, schedule,<br/>box scores, injuries]
   end
   subgraph Pipeline["Nightly GitHub Actions job"]
     C[Ingest and validate] --> D[(CSV per season<br/>in git)]
-    D --> E[Ledger replay<br/>Elo, form, rest]
+    D --> E[Ledger replay<br/>Elo, form, rest, lineups]
     E --> F[Train and gate]
     F --> G[(MLflow<br/>tracking and registry)]
-    F --> H[Exported champion<br/>JSON and LightGBM text]
-    E --> I[Prediction log<br/>written before tip-off]
+    F --> H[Exported champion and trial<br/>JSON and LightGBM text]
+    E --> I[Prediction log, both models<br/>written before tip-off]
   end
   A --> C
   B --> C

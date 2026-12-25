@@ -20,12 +20,20 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from nbawin.config import CHAMPION_DIR, REPORTS_DIR, ROOT
-from nbawin.data.store import load_games
+from nbawin.config import CHAMPION_DIR, REPORTS_DIR, ROOT, TRIAL_DIR
+from nbawin.data.store import load_box_scores, load_games
 from nbawin.features.build import replay
 from nbawin.features.elo import EloConfig
 from nbawin.models.evaluate import paired_bootstrap, reliability, score
-from nbawin.models.model import CANDIDATES, LGB_PARAMS, LGB_ROUNDS, NAMES, WinModel, fit
+from nbawin.models.model import (
+    CANDIDATES,
+    LGB_PARAMS,
+    LGB_ROUNDS,
+    NAMES,
+    TRIAL_NAMES,
+    WinModel,
+    fit,
+)
 
 log = logging.getLogger(__name__)
 
@@ -84,7 +92,7 @@ def _mlflow():
 
 
 def _track(model: WinModel, params: dict, metrics: dict, tags: dict, artifacts: list[Path]) -> str:
-    """Log a run, register the model, move the ``champion`` alias. Returns the version."""
+    """Log a run, register the model, move its role's alias. Returns the version."""
     mlflow = _mlflow()
     from nbawin.models.mlflow_model import WinModelPyfunc
 
@@ -104,7 +112,7 @@ def _track(model: WinModel, params: dict, metrics: dict, tags: dict, artifacts: 
                 pip_requirements=["lightgbm", "scikit-learn", "pandas", "numpy"],
             )
     version = str(info.registered_model_version)
-    mlflow.MlflowClient().set_registered_model_alias(REGISTERED_NAME, "champion", version)
+    mlflow.MlflowClient().set_registered_model_alias(REGISTERED_NAME, tags["stage"], version)
     return version
 
 
@@ -119,8 +127,11 @@ def log_candidates(table: pd.DataFrame) -> None:
             mlflow.log_metrics({f"cv_{k}": v for k, v in row.items()})
 
 
-def publish(model: WinModel, data: pd.DataFrame, metrics: dict, reason: str, artifacts=()) -> dict:
-    """Register in MLflow, then export the champion that the API and dashboard load."""
+def publish(
+    model: WinModel, data: pd.DataFrame, metrics: dict, reason: str, artifacts=(), role="champion"
+) -> dict:
+    """Register in MLflow, then export the files that the API and dashboard load."""
+    folder = {"champion": CHAMPION_DIR, "trial": TRIAL_DIR}[role]
     elo = EloConfig()
     through = data["date"].max().date().isoformat()
     params = {
@@ -128,24 +139,31 @@ def publish(model: WinModel, data: pd.DataFrame, metrics: dict, reason: str, art
         "elo_k": elo.k, "elo_home": elo.home_advantage, "elo_carryover": elo.carryover,
         "lgb_rounds": LGB_ROUNDS,
     }  # fmt: skip
-    version = _track(model, params, metrics, {"stage": "champion", "reason": reason}, artifacts)
-    model.save(CHAMPION_DIR)
+    version = _track(model, params, metrics, {"stage": role, "reason": reason}, artifacts)
+    model.save(folder)
     meta = params | {
         "version": version,
         "trained_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "reason": reason,
         "metrics": {k: round(v, 4) for k, v in metrics.items()},
     }
-    (CHAMPION_DIR / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n")
-    log.info("published version %s (%s)", version, reason)
+    (folder / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n")
+    log.info("published %s version %s (%s)", role, version, reason)
     return meta
+
+
+def publish_trial(data: pd.DataFrame, kind: str) -> dict:
+    """Same recipe and games as the champion, plus player availability. Only logged, never served
+    as the answer: the live record decides whether it takes over."""
+    model = fit(kind, data[TRIAL_NAMES], data["home_win"])
+    return publish(model, data, {}, "live trial of player availability", role="trial")
 
 
 # --- entry points ------------------------------------------------------------------------
 
 
 def training_table() -> pd.DataFrame:
-    data, _ = replay(load_games())
+    data, _ = replay(load_games(), box_scores=load_box_scores())
     return data[data["season"] > BURN_IN].reset_index(drop=True)
 
 
@@ -182,6 +200,7 @@ def train() -> dict:
     metrics = {f"test_{k}": v for k, v in results["test"][best].items()}
     metrics["cv_log_loss"] = float(table.loc[best, "log_loss"])
     final = fit(best, data[NAMES], data["home_win"])
+    publish_trial(data, best)
     return publish(final, data, metrics, "full training run", [out, backtest])
 
 
@@ -222,4 +241,5 @@ def retrain(min_fresh: int = MIN_FRESH_GAMES) -> dict:
             "gate_champion_log_loss": old["log_loss"]
         }
         publish(final, data, metrics, f"in-season retrain on {len(fresh)} new games")
+        publish_trial(data, meta["kind"])
     return outcome

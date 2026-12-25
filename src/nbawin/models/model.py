@@ -8,20 +8,20 @@ Artifacts are a JSON file and LightGBM's text format: no pickles, readable anywh
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
-from nbawin.features.build import FEATURES
+from nbawin.features.build import FEATURES, TRIAL_FEATURES
 
 NAMES = list(FEATURES)
+TRIAL_NAMES = list(TRIAL_FEATURES)
 LGB_PARAMS = {
     "objective": "binary", "learning_rate": 0.03, "num_leaves": 7, "min_child_samples": 50,
     "reg_lambda": 20.0, "subsample": 0.8, "subsample_freq": 1, "colsample_bytree": 0.7,
-    "monotone_constraints": list(FEATURES.values()),
     "seed": 7, "deterministic": True, "force_row_wise": True, "verbosity": -1,
 }  # fmt: skip
 LGB_ROUNDS = 200
@@ -43,7 +43,7 @@ class ConstantModel:
         return cls(float(np.log(p / (1 - p))))
 
     def contributions(self, x: pd.DataFrame) -> np.ndarray:
-        out = np.zeros((len(x), len(NAMES) + 1))
+        out = np.zeros((len(x), x.shape[1] + 1))
         out[:, -1] = self.logit
         return out
 
@@ -67,11 +67,11 @@ class LinearModel:
     ) -> LinearModel:
         from scipy.optimize import minimize
 
-        raw, target = x[NAMES].to_numpy(float), np.asarray(y, dtype=float)
+        raw, target = x.to_numpy(float), np.asarray(y, dtype=float)
         center, scale = raw.mean(0), raw.std(0)
         scale[scale == 0] = 1.0
         z = np.column_stack([(raw - center) / scale, np.ones(len(raw))])
-        penalty = np.append(np.full(len(NAMES), l2), 0.0)  # the intercept is not shrunk
+        penalty = np.append(np.full(x.shape[1], l2), 0.0)  # the intercept is not shrunk
 
         def objective(w: np.ndarray) -> tuple[float, np.ndarray]:
             eta = z @ w
@@ -80,8 +80,8 @@ class LinearModel:
 
         direction = {1: (0, None), -1: (None, 0), 0: (None, None)}
         bounds = [
-            direction[sign] if use is None or name in use else (0, 0)
-            for name, sign in FEATURES.items()
+            direction[TRIAL_FEATURES[name]] if use is None or name in use else (0, 0)
+            for name in x.columns
         ]
         w = minimize(
             objective, np.zeros(z.shape[1]), jac=True, method="L-BFGS-B",
@@ -90,7 +90,7 @@ class LinearModel:
         return cls(w[:-1] / scale, center, float(w[-1]))
 
     def contributions(self, x: pd.DataFrame) -> np.ndarray:
-        parts = (x[NAMES].to_numpy(float) - self.center) * self.coef
+        parts = (x.to_numpy(float) - self.center) * self.coef
         return np.column_stack([parts, np.full(len(x), self.intercept)])
 
 
@@ -102,24 +102,26 @@ class BoostedModel:
 
     @classmethod
     def fit(cls, x: pd.DataFrame, y: pd.Series, **overrides) -> BoostedModel:
-        params = LGB_PARAMS | overrides
+        signs = [TRIAL_FEATURES[name] for name in x.columns]
+        params = LGB_PARAMS | {"monotone_constraints": signs} | overrides
         rounds = params.pop("num_boost_round", LGB_ROUNDS)
-        data = lgb.Dataset(x[NAMES].astype(float), label=y)
+        data = lgb.Dataset(x.astype(float), label=y)
         return cls(lgb.train(params, data, num_boost_round=rounds))
 
     def contributions(self, x: pd.DataFrame) -> np.ndarray:
         # TreeSHAP values in log-odds; the last column is the expected value.
-        return np.asarray(self.booster.predict(x[NAMES].astype(float), pred_contrib=True))
+        return np.asarray(self.booster.predict(x.astype(float), pred_contrib=True))
 
 
 @dataclass
 class WinModel:
     kind: str
     parts: list
+    names: list[str] = field(default_factory=lambda: NAMES)  # inputs, in training order
 
     def contributions(self, x: pd.DataFrame) -> np.ndarray:
         """Log-odds contribution per feature, plus the base value in the last column."""
-        return np.mean([p.contributions(x) for p in self.parts], axis=0)
+        return np.mean([p.contributions(x[self.names]) for p in self.parts], axis=0)
 
     def predict(self, x: pd.DataFrame) -> np.ndarray:
         """P(home win)."""
@@ -127,7 +129,7 @@ class WinModel:
 
     def save(self, path: Path) -> None:
         path.mkdir(parents=True, exist_ok=True)
-        spec: dict = {"kind": self.kind, "features": NAMES, "parts": []}
+        spec: dict = {"kind": self.kind, "features": self.names, "parts": []}
         for p in self.parts:
             if isinstance(p, LinearModel):
                 spec["parts"].append(
@@ -144,7 +146,7 @@ class WinModel:
     @classmethod
     def load(cls, path: Path) -> WinModel:
         spec = json.loads((path / "model.json").read_text())
-        if spec["features"] != NAMES:
+        if spec["features"] not in (NAMES, TRIAL_NAMES):
             raise ValueError("model was trained on a different feature set; retrain it")
         parts = []
         for p in spec["parts"]:
@@ -156,11 +158,11 @@ class WinModel:
                 parts.append(BoostedModel(lgb.Booster(model_file=str(path / p["file"]))))
             else:
                 parts.append(ConstantModel(p["logit"]))
-        return cls(spec["kind"], parts)
+        return cls(spec["kind"], parts, spec["features"])
 
 
 def fit(kind: str, x: pd.DataFrame, y: pd.Series) -> WinModel:
-    """Train one of the candidate recipes."""
+    """Train one of the candidate recipes on the columns of ``x``."""
     recipes = {
         "home_rate": [lambda: ConstantModel.fit(x, y)],
         "elo_only": [lambda: LinearModel.fit(x, y, use=["elo_diff", "home_court"])],
@@ -168,7 +170,7 @@ def fit(kind: str, x: pd.DataFrame, y: pd.Series) -> WinModel:
         "lightgbm": [lambda: BoostedModel.fit(x, y)],
         "blend": [lambda: LinearModel.fit(x, y), lambda: BoostedModel.fit(x, y)],
     }
-    return WinModel(kind, [make() for make in recipes[kind]])
+    return WinModel(kind, [make() for make in recipes[kind]], list(x.columns))
 
 
 CANDIDATES = ["home_rate", "elo_only", "logistic", "lightgbm", "blend"]

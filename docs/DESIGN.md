@@ -15,6 +15,7 @@ Estimate the probability that the home team wins, using only what is known befor
 | nba_data archive on GitHub | Finished seasons | Can be rebuilt from any machine |
 | `nba_api` (stats.nba.com) | Direct alternative | Official, but often blocks cloud servers |
 | ESPN scoreboard | Nightly results and schedule | Serves upcoming games as well as results |
+| ESPN box scores and injury list | Player ratings and who is hurt | Player minutes for every season; the list is current only |
 
 The nightly job re-reads the last 10 days, so late score corrections are picked up and a missed run repairs itself. Writes are keyed on date and teams, which makes them safe to repeat. Bad data (ties, duplicates, a team playing twice in a day) stops the run before training.
 
@@ -37,7 +38,7 @@ The nightly job re-reads the last 10 days, so late score corrections are picked 
 
 **Elo.** The update grows with margin of victory, with diminishing returns. A quarter of each team's edge is removed between seasons. The constants (K=16, home court=65, carryover=0.75) came from a grid search on seasons before the validation period.
 
-**Trade-off.** Features use only scores and dates. Shooting or turnover data would add some signal, but the sources report those differently, and a mismatch between training and live data would cost more than it gains.
+**Trade-off.** The champion's features use only scores and dates. Shooting or turnover data would add some signal, but the sources report those differently, and a mismatch between training and live data would cost more than it gains.
 
 > **Why shrink early-season form?** After one 30-point win, the average margin is +30. The feature is multiplied by n/(n+5), so it only counts fully once there are enough games.
 
@@ -64,9 +65,34 @@ The nightly job re-reads the last 10 days, so late score corrections are picked 
 
 > **Why blend in log-odds?** Both models are additive in log-odds, so their average is too. The driver bars in the dashboard therefore add up exactly to the prediction. For LightGBM they are SHAP values.
 
+### Player availability: a live trial
+
+**The question.** Elo and form already contain the players who earned them. They miss sudden change, such as a star hurt last night. Does adding that help?
+
+**What I built.** Each player gets a rating (box-score production per minute above a replacement player) from earlier games only. A team's expected lineup is then compared with the lineups behind its recent results. That one number is the trial model's extra input.
+
+**The trap.** A box score says who played, but late scratches are only known at tip-off, so training on it leaks. I found no archive of old pre-game injury reports. History therefore uses the chance that a regular plays given the games he has just missed: 95% after none, 49% after one, 11% after four.
+
+**The result.** Walk-forward on seven seasons, log-loss change against the champion's recipe (negative is better):
+
+| | Games | Availability guessed from the past | Told who really played |
+|---|---|---|---|
+| Validation, 2020-21 to 2024-25 | 6,422 | -0.0007 (-0.0018 to 0.0004) | -0.0055 (-0.0070 to -0.0040) |
+| Test, 2025-26 | 1,315 | +0.0014 (-0.0007 to 0.0036) | -0.0033 (-0.0063 to -0.0002) |
+| 2026-27 so far | 453 | -0.0015 (-0.0046 to 0.0017) | -0.0048 (-0.0091 to -0.0005) |
+| All seven | 8,190 | -0.0004 (-0.0014 to 0.0005) | -0.0051 (-0.0064 to -0.0038) |
+
+The honest column is indistinguishable from zero, so **the champion stays**. The last column is a ceiling, not a result, because it uses information from after tip-off. A real injury report should land somewhere between the two.
+
+**What runs now.** Every morning the job saves ESPN's injury list and logs both models' predictions before tip-off. The snapshots become the missing history. If the real gain is as large as the ceiling, detecting it with 80% power takes about 1,100 games; a smaller gain takes longer. A clear answer is therefore unlikely before next season. Promotion is a manual decision.
+
+**Caveats.** The return curve and rating constants were set on seasons before 2020-21, but one early check of a cruder version used 2025-26. Box scores are blank at ESPN for about 13% of games from 2015-16 to 2017-18; those games do not update ratings. A player back after missing more than ten games is not counted until he has played. `scripts/player_trial.py` reproduces the table.
+
+> **You had a validation improvement. Why not ship it?** It was 0.0007, its interval included zero, and the test season went the other way. A shadow run costs nothing and gives an answer I can defend.
+
 ## 4. Tracking and registry
 
-**What it does.** MLflow records each candidate's validation metrics and each published model. The live version carries the `champion` alias. The champion is also exported as JSON and LightGBM text, so the API and dashboard do not need MLflow or pickle files.
+**What it does.** MLflow records each candidate's validation metrics and each published model. The live version carries the `champion` alias and the shadow model the `trial` alias. The champion is also exported as JSON and LightGBM text, so the API and dashboard do not need MLflow or pickle files.
 
 **Trade-off.** The MLflow store is a SQLite file saved as a GitHub release asset between runs. This costs nothing and suits one writer. A team would set `MLFLOW_TRACKING_URI` to a shared server, with no code change.
 
@@ -76,9 +102,9 @@ The nightly job re-reads the last 10 days, so late score corrections are picked 
 
 **What it does.** Every morning, after the previous night's games are final:
 
-1. Pull new results and the coming week's schedule.
+1. Pull new results, box scores, the injury list and the coming week's schedule. If the player data fails, the run continues without it.
 2. Retrain, if at least 150 games have been played since the champion was trained.
-3. Log predictions for upcoming games and settle earlier ones.
+3. Log both models' predictions for upcoming games and settle earlier ones.
 4. Commit the changes and redeploy the dashboard.
 
 Elo, form and rest update daily. Model weights change slowly, so retraining every few weeks is enough.
@@ -109,6 +135,6 @@ Tests cover leakage, train/serve parity, monotonic behaviour, the promotion gate
 
 ## What I would do next
 
-1. **Player availability.** Injuries and rest are the largest missing signal. Next step: lineup-weighted team ratings from the official injury report.
+1. **Finish the player trial.** Compare both models once about 1,100 games are logged, and promote the trial only if its interval excludes zero.
 2. **Betting market benchmark.** Closing lines are the strongest public forecast. Comparing against them would show how much signal is left.
 3. **Drift alerts.** Open an issue when live log-loss over the last 200 games moves outside its validation range.

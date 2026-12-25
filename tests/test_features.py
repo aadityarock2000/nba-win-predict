@@ -4,8 +4,15 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from nbawin.data.store import load_games
-from nbawin.features.build import FEATURES, Ledger, TeamProfile, matchup_features, replay
+from nbawin.data.store import load_box_scores, load_games
+from nbawin.features.build import (
+    FEATURES,
+    TRIAL_FEATURES,
+    Ledger,
+    TeamProfile,
+    matchup_features,
+    replay,
+)
 
 
 @pytest.fixture(scope="module")
@@ -33,15 +40,17 @@ def test_features_ignore_the_future(games):
 def test_serving_features_match_training_features(games):
     """The row built live for a game equals the row training sees for it."""
     k = 1800
-    trained, _ = replay(games.iloc[: k + 1])
-    _, ledger = replay(games.iloc[:k])
+    boxes = load_box_scores(2023)
+    trained, _ = replay(games.iloc[: k + 1], box_scores=boxes)
+    _, ledger = replay(games.iloc[:k], box_scores=boxes)
     g = games.iloc[k]
     day = g["date"].date()
     live = matchup_features(
         ledger.profile(g["home"], day), ledger.profile(g["away"], day),
         bool(g["neutral"]), g["stage"] != "regular",
     )  # fmt: skip
-    assert live == pytest.approx(trained.iloc[-1][list(FEATURES)].to_dict())
+    assert live == pytest.approx(trained.iloc[-1][list(TRIAL_FEATURES)].to_dict())
+    assert live["lineup_diff"] != 0
 
 
 def test_elo_is_zero_sum(games):

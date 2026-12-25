@@ -12,6 +12,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+BOX_SEASONS = 3  # keep in step with nbawin.predictor.BOX_SEASONS
 SITE = ROOT / "_site"
 STLITE = "https://cdn.jsdelivr.net/npm/@stlite/browser@1.16.0/build"
 PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.0/full/pyodide.mjs"
@@ -70,10 +71,12 @@ def flatten(config: dict, prefix: str = "") -> dict:
 
 def main() -> None:
     SITE.mkdir(exist_ok=True)
+    # The predictor reads only the latest box scores; shipping all of them doubles the download.
+    skip = {p.name for p in sorted((ROOT / "data" / "raw").glob("players_*.csv"))[:-BOX_SEASONS]}
     with zipfile.ZipFile(SITE / "app.zip", "w", zipfile.ZIP_DEFLATED) as z:
         for pattern in BUNDLE:
             for path in sorted(ROOT.glob(pattern)):
-                if path.is_file():
+                if path.is_file() and path.name not in skip:
                     z.write(path, path.relative_to(ROOT))
     config = tomllib.loads((ROOT / ".streamlit" / "config.toml").read_text())
     options = {

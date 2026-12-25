@@ -10,9 +10,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from nbawin.config import CHAMPION_DIR, season_of
-from nbawin.data.store import load_games
-from nbawin.features.build import FEATURES, TeamProfile, matchup_features, replay
+from nbawin.config import CHAMPION_DIR, TRIAL_DIR, season_of
+from nbawin.data.store import load_box_scores, load_games, load_injuries
+from nbawin.features.build import TeamProfile, matchup_features, replay
+from nbawin.features.lineup import QUESTIONABLE, RETURN_CHANCE
 from nbawin.models.model import WinModel
 from nbawin.teams import TEAMS
 
@@ -25,6 +26,8 @@ DRIVERS = {
     "Home court & stage": ["home_court", "playoffs"],
 }
 
+BOX_SEASONS = 3  # older games no longer move a rating noticeably, and the site must stay light
+
 # Inputs a user may override, with the range the API accepts.
 ADJUSTABLE: dict[str, tuple[float, float]] = {
     "elo": (1100, 1900),
@@ -33,6 +36,16 @@ ADJUSTABLE: dict[str, tuple[float, float]] = {
     "rest_days": (0, 4),
     "games_last_7": (0, 5),
 }
+
+
+@dataclass(frozen=True)
+class Absence:
+    """A regular who is listed as hurt. Players out longer than ten games are not included:
+    the team's rating and form already reflect life without them."""
+
+    name: str
+    status: str  # "Out" or "Day-To-Day"
+    minutes: float  # usual minutes per game
 
 
 @dataclass(frozen=True)
@@ -45,6 +58,9 @@ class Prediction:
     home_profile: TeamProfile
     away_profile: TeamProfile
     model_version: str
+    trial_home_win_prob: float | None = None  # from the trial model that sees who is available
+    home_absences: tuple[Absence, ...] = ()
+    away_absences: tuple[Absence, ...] = ()
 
     @property
     def away_win_prob(self) -> float:
@@ -56,12 +72,42 @@ class Predictor:
 
     def __init__(self, champion_dir: Path = CHAMPION_DIR, games: pd.DataFrame | None = None):
         self.model = WinModel.load(champion_dir)
+        self.trial = WinModel.load(TRIAL_DIR) if (TRIAL_DIR / "model.json").exists() else None
         self.meta = json.loads((champion_dir / "metadata.json").read_text())
         games = load_games() if games is None else games
-        self.history, self.ledger = replay(games)
+        self.data_through: date = games["date"].max().date()
+        season = season_of(self.data_through)
+        self.history, self.ledger = replay(
+            games, box_scores=load_box_scores(season - BOX_SEASONS + 1)
+        )
+        self._load_injuries(season)
         # The date tells apart versions from registries that were rebuilt from scratch.
         self.version = f"{self.meta['version']}@{self.meta['trained_through']}"
-        self.data_through: date = games["date"].max().date()
+
+    def _load_injuries(self, season: int) -> None:
+        """Use the latest report, unless results are newer than it."""
+        self.injury_date: date | None = None
+        self._listed: dict[int, tuple[str, str]] = {}
+        report = load_injuries(season)
+        if report.empty or date.fromisoformat(report["date"].iloc[0]) < self.data_through:
+            return
+        self.injury_date = date.fromisoformat(report["date"].iloc[0])
+        chances: dict[str, dict[int, float]] = {}
+        for r in report.itertuples(index=False):
+            maybe = r.status == "Day-To-Day"
+            chances.setdefault(r.team, {})[r.player_id] = QUESTIONABLE if maybe else 0.0
+            self._listed[r.player_id] = (r.name, r.status)
+        self.ledger.injuries = chances
+
+    def absences(self, team: str) -> tuple[Absence, ...]:
+        """Regulars on the injury report, the most valuable first."""
+        if self.injury_date is None:
+            return ()
+        return tuple(
+            Absence(*self._listed[m.player_id], round(m.minutes, 1))
+            for m in self.ledger.lineups.rotation(team, self.ledger.report(team))
+            if m.chance < RETURN_CHANCE[0] and m.minutes >= 10
+        )
 
     def profile(self, team: str, on: date | None = None) -> TeamProfile:
         """Current team state. Dates inside the recorded history move to the day after it."""
@@ -95,25 +141,33 @@ class Predictor:
         logit, by_feature = self._explain(h, a, neutral, playoffs)
         drivers = {name: float(sum(by_feature[f] for f in cols)) for name, cols in DRIVERS.items()}
         p = float(1 / (1 + np.exp(-logit)))
-        return Prediction(home, away, on, p, drivers, h, a, self.version)
+        trial = None
+        if self.trial is not None:
+            z, _ = self._explain(h, a, neutral, playoffs, self.trial)
+            trial = float(1 / (1 + np.exp(-z)))
+        return Prediction(
+            home, away, on, p, drivers, h, a, self.version,
+            trial, self.absences(home), self.absences(away),
+        )  # fmt: skip
 
     def _explain(
-        self, h: TeamProfile, a: TeamProfile, neutral: bool, playoffs: bool
+        self, h: TeamProfile, a: TeamProfile, neutral: bool, playoffs: bool, model=None
     ) -> tuple[float, dict[str, float]]:
         """Log-odds of a home win and each feature's share of it; the shares sum to the total."""
+        model = model or self.model
         if neutral:
             # Neither side is really at home, so average both ways of listing the game. Equal
             # teams then come out at exactly 50%.
             pair = [matchup_features(h, a, True, playoffs), matchup_features(a, h, True, playoffs)]
-            listed, swapped = self.model.contributions(pd.DataFrame(pair))
+            listed, swapped = model.contributions(pd.DataFrame(pair))
             shares = (listed - swapped) / 2
-            return float(shares.sum()), dict(zip(FEATURES, shares, strict=False))
+            return float(shares.sum()), dict(zip(model.names, shares, strict=False))
         twin = TeamProfile("X")
         pair = [matchup_features(h, a, False, playoffs), matchup_features(twin, twin, neutral=True)]
-        actual, even = self.model.contributions(pd.DataFrame(pair))
+        actual, even = model.contributions(pd.DataFrame(pair))
         # Measured against an even neutral game, so home court shows its whole effect. What that
         # reference game itself carries is the tilt toward listed hosts: home advantage too.
-        shares = dict(zip(FEATURES, actual - even, strict=False))
+        shares = dict(zip(model.names, actual - even, strict=False))
         shares["home_court"] += float(even.sum())
         return float(actual.sum()), shares
 

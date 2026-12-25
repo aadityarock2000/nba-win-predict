@@ -183,6 +183,10 @@ dl.gloss dd { margin: .1rem 0 0; color: var(--muted); font-size: .93rem; line-he
   width .55s cubic-bezier(.2, .8, .25, 1), background-color .25s linear; }
 .verdict { font-size: 1rem; line-height: 1.5; color: var(--muted); }
 .verdict b { color: var(--ink); font-weight: 600; }
+.hurt { margin: .4rem 0 1rem; padding: .85rem 1.1rem; border: 1px solid var(--rule);
+  border-radius: 3px; }
+.hurt p { margin: .3rem 0 0 !important; line-height: 1.5; color: var(--muted); }
+.hurt p b { color: var(--ink); font-weight: 600; }
 .stTabs [data-testid="stLayoutWrapper"]:has(> .st-key-hero) {
   position: sticky; top: 0; z-index: 20; background: var(--ground); }
 

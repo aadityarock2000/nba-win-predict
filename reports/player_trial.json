@@ -1,0 +1,124 @@
+{
+  "validation": {
+    "seasons": [
+      2020,
+      2021,
+      2022,
+      2023,
+      2024
+    ],
+    "games": 6422,
+    "champion": {
+      "log_loss": 0.6271,
+      "accuracy": 0.6457
+    },
+    "guessed": {
+      "log_loss": 0.6264,
+      "accuracy": 0.6489,
+      "vs_champion": {
+        "mean": -0.0007,
+        "low": -0.0018,
+        "high": 0.0004
+      }
+    },
+    "known": {
+      "log_loss": 0.6216,
+      "accuracy": 0.6538,
+      "vs_champion": {
+        "mean": -0.0055,
+        "low": -0.007,
+        "high": -0.004
+      }
+    }
+  },
+  "test": {
+    "seasons": [
+      2025
+    ],
+    "games": 1315,
+    "champion": {
+      "log_loss": 0.5976,
+      "accuracy": 0.6913
+    },
+    "guessed": {
+      "log_loss": 0.599,
+      "accuracy": 0.6806,
+      "vs_champion": {
+        "mean": 0.0014,
+        "low": -0.0007,
+        "high": 0.0036
+      }
+    },
+    "known": {
+      "log_loss": 0.5944,
+      "accuracy": 0.6859,
+      "vs_champion": {
+        "mean": -0.0033,
+        "low": -0.0063,
+        "high": -0.0002
+      }
+    }
+  },
+  "current": {
+    "seasons": [
+      2026
+    ],
+    "games": 453,
+    "champion": {
+      "log_loss": 0.6344,
+      "accuracy": 0.6446
+    },
+    "guessed": {
+      "log_loss": 0.6329,
+      "accuracy": 0.6468,
+      "vs_champion": {
+        "mean": -0.0015,
+        "low": -0.0046,
+        "high": 0.0017
+      }
+    },
+    "known": {
+      "log_loss": 0.6296,
+      "accuracy": 0.6512,
+      "vs_champion": {
+        "mean": -0.0048,
+        "low": -0.0091,
+        "high": -0.0005
+      }
+    }
+  },
+  "all": {
+    "seasons": [
+      2020,
+      2021,
+      2022,
+      2023,
+      2024,
+      2025,
+      2026
+    ],
+    "games": 8190,
+    "champion": {
+      "log_loss": 0.6228,
+      "accuracy": 0.653
+    },
+    "guessed": {
+      "log_loss": 0.6223,
+      "accuracy": 0.6538,
+      "vs_champion": {
+        "mean": -0.0004,
+        "low": -0.0014,
+        "high": 0.0005
+      }
+    },
+    "known": {
+      "log_loss": 0.6177,
+      "accuracy": 0.6589,
+      "vs_champion": {
+        "mean": -0.0051,
+        "low": -0.0064,
+        "high": -0.0038
+      }
+    }
+  }
+}

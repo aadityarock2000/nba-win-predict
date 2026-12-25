@@ -89,6 +89,18 @@ class Profile(BaseModel):
     home_games: int
     away_games: int
     wins: int
+    lineup: float = Field(
+        description="Rating of the expected lineup minus that of the team's recent lineups; "
+        "negative when someone important is out"
+    )
+
+
+class Absence(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str
+    status: str
+    minutes: float
 
 
 class PredictResponse(BaseModel):
@@ -104,6 +116,11 @@ class PredictResponse(BaseModel):
         description="Log-odds toward the home side, relative to equal teams on a neutral court. "
         "The model gives that reference game a small fixed lean, which is not listed."
     )
+    trial_home_win_prob: float | None = Field(
+        description="Home probability from the trial model, which also sees who is available"
+    )
+    home_absences: list[Absence] = Field(description="Regulars on the injury report")
+    away_absences: list[Absence]
     home_profile: Profile
     away_profile: Profile
     model_version: str

@@ -15,6 +15,7 @@ from datetime import date, timedelta
 import pandas as pd
 
 from nbawin.features.elo import MEAN, EloConfig, new_season, rating_change
+from nbawin.features.lineup import Lineups, group_boxes
 
 WINDOW = 10  # games in the "recent form" window
 MAX_REST = 4  # rest is capped: a fifth day off adds nothing measurable
@@ -32,6 +33,8 @@ FEATURES: dict[str, int] = {
     "home_court": 1,
     "playoffs": 0,
 }
+# The trial model also sees who is available. It has not beaten the champion yet.
+TRIAL_FEATURES: dict[str, int] = FEATURES | {"lineup_diff": 1}
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,7 @@ class TeamProfile:
     home_games: int = 0
     away_games: int = 0
     wins: int = 0
+    lineup: float = 0.0  # expected lineup rating minus that of recent lineups
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -75,6 +79,7 @@ def matchup_features(
         - _shrunk(away.season_margin, away.games_played),
         "venue_margin_diff": _shrunk(home.home_margin, home.home_games)
         - _shrunk(away.away_margin, away.away_games),
+        "lineup_diff": home.lineup - away.lineup,
         "home_rest": float(min(home.rest_days, MAX_REST)),
         "away_rest": float(min(away.rest_days, MAX_REST)),
         "schedule_load_diff": float(home.games_last_7 - away.games_last_7),
@@ -102,6 +107,9 @@ class Ledger:
         self.last_date: date | None = None
         self.elo_trace: list[tuple[date, int, str, float]] = []  # date, season, team, rating
         self._teams: dict[str, _Record] = defaultdict(_Record)
+        self.lineups = Lineups()
+        # Current injury report: team -> player -> chance of playing. None when there is none.
+        self.injuries: dict[str, dict[int, float]] | None = None
 
     def start_season(self, season: int) -> None:
         """Regress ratings toward the mean and clear in-season form."""
@@ -133,10 +141,25 @@ class Ledger:
             home_games=n_home,
             away_games=n_away,
             wins=r.wins,
+            lineup=self.lineups.change(team, self.season or 0, self.report(team)),
         )
 
-    def record(self, day: date, home: str, away: str, margin: int, neutral: bool) -> None:
-        """Fold in a final result; ``margin`` is home minus away."""
+    def report(self, team: str) -> dict[int, float] | None:
+        return None if self.injuries is None else self.injuries.get(team, {})
+
+    def reveal(self, teams: tuple[str, str], boxes: tuple) -> None:
+        """Set availability from the coming box scores. Leaks by design; see ``replay``."""
+        self.injuries = None
+        if all(boxes):
+            self.injuries = {
+                team: {p: float(p in played) for p in self.lineups.teams[team].roster}
+                for team, played in zip(teams, ({r[0] for r in b} for b in boxes), strict=True)
+            }
+
+    def record(
+        self, day: date, home: str, away: str, margin: int, neutral: bool, boxes: tuple = ()
+    ) -> None:
+        """Fold in a final result; ``margin`` is home minus away. ``boxes`` is home, away."""
         h, a = self._teams[home], self._teams[away]
         edge = 0.0 if neutral else self.elo_cfg.home_advantage
         delta = rating_change(h.elo - a.elo + edge, margin, self.elo_cfg.k)
@@ -149,15 +172,32 @@ class Ledger:
             rec.margin_sum[at_home] += m
             rec.games[at_home] += 1
             rec.wins += m > 0
+        for team, box in zip((home, away), boxes, strict=False):
+            if box:
+                self.lineups.record(team, self.season or 0, box)
         self.last_date = day
 
 
-def replay(games: pd.DataFrame, elo: EloConfig | None = None) -> tuple[pd.DataFrame, Ledger]:
-    """Return one pre-game feature row per game, plus the ledger after the final game."""
+def replay(
+    games: pd.DataFrame,
+    elo: EloConfig | None = None,
+    box_scores: pd.DataFrame | None = None,
+    reveal_lineups: bool = False,
+) -> tuple[pd.DataFrame, Ledger]:
+    """Return one pre-game feature row per game, plus the ledger after the final game.
+
+    ``reveal_lineups`` tells each row who actually played. That leaks, so it is only for
+    measuring the most a perfect injury report could add.
+    """
+    boxes = {} if box_scores is None else group_boxes(box_scores)
     ledger, rows = Ledger(elo), []
     for g in games.itertuples(index=False):
         ledger.start_season(int(g.season))
         day = g.date.date()
+        iso = day.isoformat()
+        box = (boxes.get((iso, g.home)), boxes.get((iso, g.away)))
+        if reveal_lineups:
+            ledger.reveal((g.home, g.away), box)
         x = matchup_features(
             ledger.profile(g.home, day),
             ledger.profile(g.away, day),
@@ -170,5 +210,5 @@ def replay(games: pd.DataFrame, elo: EloConfig | None = None) -> tuple[pd.DataFr
             | x
             | {"home_win": int(margin > 0)}
         )
-        ledger.record(day, g.home, g.away, margin, bool(g.neutral))
+        ledger.record(day, g.home, g.away, margin, bool(g.neutral), box)
     return pd.DataFrame(rows), ledger

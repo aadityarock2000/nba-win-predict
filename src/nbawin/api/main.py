@@ -14,6 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from nbawin.api.schemas import (
+    Absence,
     Health,
     ModelInfo,
     PredictRequest,
@@ -90,7 +91,7 @@ app = FastAPI(
     title="NBA win probability",
     summary="Pre-game win probabilities with the reasons behind them.",
     description="Serves the current champion model. Predictions use Elo, recent form, season "
-    "margin, rest and venue. Injuries and line-ups are not inputs.",
+    "margin, rest and venue. Injuries are listed and feed only the trial probability.",
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -161,6 +162,9 @@ def predict(body: PredictRequest, service: Service) -> PredictResponse:
         away_win_prob=result.away_win_prob,
         baseline_home_win_prob=baseline.home_win_prob if baseline else None,
         drivers=result.drivers,
+        trial_home_win_prob=result.trial_home_win_prob,
+        home_absences=[Absence.model_validate(x) for x in result.home_absences],
+        away_absences=[Absence.model_validate(x) for x in result.away_absences],
         home_profile=Profile.model_validate(result.home_profile),
         away_profile=Profile.model_validate(result.away_profile),
         model_version=result.model_version,

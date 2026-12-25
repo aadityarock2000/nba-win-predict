@@ -9,14 +9,18 @@ import pandas as pd
 
 from nbawin.config import PREDICTION_LOG, SCHEDULE_PATH
 from nbawin.data.store import KEY, load_games
-from nbawin.models.evaluate import score
+from nbawin.models.evaluate import paired_bootstrap, score
 from nbawin.predictor import Predictor
 
 LOG_COLUMNS = [*KEY, "p_home", "model_version", "predicted_at", "home_win"]
+TRIAL = "p_home_trial"  # the player-availability model, logged beside the champion
 
 
 def read_log(path: Path = PREDICTION_LOG) -> pd.DataFrame:
-    return pd.read_csv(path) if path.exists() else pd.DataFrame(columns=LOG_COLUMNS)
+    columns = [*LOG_COLUMNS, TRIAL]
+    if not path.exists():
+        return pd.DataFrame(columns=columns)
+    return pd.read_csv(path).reindex(columns=columns)
 
 
 def read_schedule(path: Path = SCHEDULE_PATH) -> pd.DataFrame:
@@ -46,15 +50,19 @@ def update_log(today: date, log_path: Path = PREDICTION_LOG) -> dict:
             g.home, g.away, date.fromisoformat(g.date),
             neutral=bool(g.neutral), playoffs=g.stage != "regular",
         )  # fmt: skip
-        rows.append([g.date, g.home, g.away, round(p.home_win_prob, 4), p.model_version, now, None])
+        trial = p.trial_home_win_prob
+        rows.append(
+            [g.date, g.home, g.away, round(p.home_win_prob, 4), p.model_version, now, None,
+             None if trial is None else round(trial, 4)]
+        )  # fmt: skip
     old = read_log(log_path)
     old = old[old["date"] < today.isoformat()]
-    new = pd.DataFrame(rows, columns=LOG_COLUMNS)
+    new = pd.DataFrame(rows, columns=[*LOG_COLUMNS, TRIAL])
     merged = new if old.empty else old if new.empty else pd.concat([old, new], ignore_index=True)
     merged = settle(merged.sort_values(KEY), games)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     merged.to_csv(log_path, index=False)
-    return {"scheduled": len(rows)} | live_metrics(merged)
+    return {"scheduled": len(rows)} | live_metrics(merged) | trial_metrics(merged)
 
 
 def live_metrics(entries: pd.DataFrame) -> dict:
@@ -66,3 +74,14 @@ def live_metrics(entries: pd.DataFrame) -> dict:
     return {"settled": len(done)} | {
         k: round(v, 4) for k, v in score(y, done["p_home"].to_numpy()).items()
     }
+
+
+def trial_metrics(entries: pd.DataFrame) -> dict:
+    """Trial minus champion log-loss on the same settled games; negative favours the trial."""
+    both = entries.dropna(subset=["home_win", TRIAL])
+    if len(both) < 20:
+        return {"trial_games": len(both)}
+    y = both["home_win"].astype(int).to_numpy()
+    diff = paired_bootstrap(y, both[TRIAL].to_numpy(float), both["p_home"].to_numpy(float))
+    keys = ("trial_log_loss_diff", "trial_diff_low", "trial_diff_high")
+    return {"trial_games": len(both)} | {k: round(v, 4) for k, v in zip(keys, diff, strict=True)}

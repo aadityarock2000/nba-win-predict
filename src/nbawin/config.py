@@ -11,6 +11,7 @@ RAW_DIR = ROOT / "data" / "raw"
 SCHEDULE_PATH = ROOT / "data" / "schedule.csv"
 PREDICTION_LOG = ROOT / "data" / "predictions_log.csv"
 CHAMPION_DIR = ROOT / "models" / "champion"
+TRIAL_DIR = ROOT / "models" / "trial"  # runs beside the champion, see docs
 REPORTS_DIR = ROOT / "reports"
 
 FIRST_SEASON = 2015  # seasons are named by start year: 2015 == "2015-16"

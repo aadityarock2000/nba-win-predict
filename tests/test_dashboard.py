@@ -138,3 +138,10 @@ def test_slate_and_track_record_fill_in(slate):
     assert app.session_state["home"] == "DEN"  # opens on the next game
     assert 'class="game"' in text(app)
     assert "Games scored" in text(app) and "66.7%" in text(app)
+
+
+def test_injuries_are_shown_with_the_trial_and_apart_from_the_main_odds(slate):
+    app = run()
+    assert "Out or doubtful" in text(app)
+    assert "The odds above do not count injuries" in text(app)
+    assert "Out or doubtful" not in hero(app)
