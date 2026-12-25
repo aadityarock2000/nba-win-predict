@@ -15,9 +15,9 @@ import pandas as pd
 from nbawin.config import FIRST_SEASON, RAW_DIR, SCHEDULE_PATH, season_of
 from nbawin.data.archive import LAST_COMPLETE_SEASON, fetch_archive
 from nbawin.data.sources import COLUMNS, SourceError, fetch_espn, fetch_nba_api
+from nbawin.data.store import KEY
 
 log = logging.getLogger(__name__)
-KEY = ["date", "home", "away"]
 
 
 class DataQualityError(ValueError):
@@ -121,13 +121,3 @@ def refresh(today: date, lookback: int = 10, lookahead: int = 7) -> int:
         SCHEDULE_PATH, index=False
     )
     return added
-
-
-def load_games(raw_dir: Path = RAW_DIR) -> pd.DataFrame:
-    """Every completed game, oldest first."""
-    files = sorted(raw_dir.glob("games_*.csv"))
-    if not files:
-        raise FileNotFoundError(f"no game files in {raw_dir}; run `nbawin backfill`")
-    games = pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
-    games["date"] = pd.to_datetime(games["date"])
-    return games.sort_values(KEY).reset_index(drop=True)

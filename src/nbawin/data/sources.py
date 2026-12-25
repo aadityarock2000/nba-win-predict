@@ -108,9 +108,9 @@ def parse_nba_log(frame: pd.DataFrame, season: int, stage: str) -> pd.DataFrame:
     if frame.empty:
         return pd.DataFrame(columns=COLUMNS)
     f = frame.assign(is_home=frame["MATCHUP"].str.contains("vs."))
-    home = f[f["is_home"]].set_index("GAME_ID")
-    away = f[~f["is_home"]].set_index("GAME_ID")
-    g = home.join(away, lsuffix="_h", rsuffix="_a", how="inner")
+    home = f[f["is_home"]].set_index("GAME_ID").add_suffix("_h")
+    away = f[~f["is_home"]].set_index("GAME_ID").add_suffix("_a")
+    g = home.join(away, how="inner")
     out = pd.DataFrame(
         {
             "date": g["GAME_DATE_h"],

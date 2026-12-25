@@ -24,7 +24,6 @@ SHRINK = 5.0  # pseudo-games of league-average form, so one blowout in week 1 is
 FEATURES: dict[str, int] = {
     "elo_diff": 1,
     "form_margin_diff": 1,
-    "form_win_pct_diff": 1,
     "season_margin_diff": 1,
     "venue_margin_diff": 1,
     "home_rest": 1,
@@ -42,7 +41,7 @@ class TeamProfile:
     team: str
     elo: float = MEAN
     form_margin: float = 0.0  # mean point margin, last 10 games this season
-    form_win_pct: float = 0.5  # win share over the same window
+    form_win_pct: float = 0.5  # win share over the same window; display only
     season_margin: float = 0.0  # mean point margin this season
     home_margin: float = 0.0  # mean margin in home games this season
     away_margin: float = 0.0  # mean margin in road games this season
@@ -57,8 +56,8 @@ class TeamProfile:
         return asdict(self)
 
 
-def _shrunk(value: float, n: int, prior: float = 0.0) -> float:
-    return prior + (value - prior) * n / (n + SHRINK)
+def _shrunk(value: float, n: int) -> float:
+    return value * n / (n + SHRINK)
 
 
 def matchup_features(
@@ -66,15 +65,12 @@ def matchup_features(
 ) -> dict[str, float]:
     """The model input. Every value is derived from the two profiles and the game context."""
 
-    def form(p: TeamProfile) -> tuple[float, float]:
-        n = min(p.games_played, WINDOW)
-        return _shrunk(p.form_margin, n), _shrunk(p.form_win_pct, n, prior=0.5)
+    def form(p: TeamProfile) -> float:
+        return _shrunk(p.form_margin, min(p.games_played, WINDOW))
 
-    (h_margin, h_win), (a_margin, a_win) = form(home), form(away)
     return {
         "elo_diff": home.elo - away.elo,
-        "form_margin_diff": h_margin - a_margin,
-        "form_win_pct_diff": h_win - a_win,
+        "form_margin_diff": form(home) - form(away),
         "season_margin_diff": _shrunk(home.season_margin, home.games_played)
         - _shrunk(away.season_margin, away.games_played),
         "venue_margin_diff": _shrunk(home.home_margin, home.home_games)

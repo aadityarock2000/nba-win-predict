@@ -11,15 +11,15 @@ import numpy as np
 import pandas as pd
 
 from nbawin.config import CHAMPION_DIR, season_of
-from nbawin.data.ingest import load_games
+from nbawin.data.store import load_games
 from nbawin.features.build import FEATURES, TeamProfile, matchup_features, replay
 from nbawin.models.model import WinModel
 from nbawin.teams import TEAMS
 
-# Reader-facing grouping of the ten raw features.
+# Reader-facing grouping of the raw features.
 DRIVERS = {
     "Team strength (Elo)": ["elo_diff"],
-    "Recent form": ["form_margin_diff", "form_win_pct_diff"],
+    "Recent form": ["form_margin_diff"],
     "Season margin": ["season_margin_diff", "venue_margin_diff"],
     "Rest & schedule": ["home_rest", "away_rest", "schedule_load_diff"],
     "Home court & stage": ["home_court", "playoffs"],
@@ -29,7 +29,6 @@ DRIVERS = {
 ADJUSTABLE: dict[str, tuple[float, float]] = {
     "elo": (1100, 1900),
     "form_margin": (-30, 30),
-    "form_win_pct": (0, 1),
     "season_margin": (-20, 20),
     "rest_days": (0, 4),
     "games_last_7": (0, 5),
@@ -119,6 +118,6 @@ def _apply(profile: TeamProfile, overrides: dict | None) -> TeamProfile:
     # Overridden form is taken at face value: early in a season the shrinkage toward average
     # would otherwise mute the very input the user is asking about.
     full = {}
-    if {"form_margin", "form_win_pct", "season_margin"} & set(overrides):
+    if {"form_margin", "season_margin"} & set(overrides):
         full["games_played"] = max(profile.games_played, 10)
     return replace(profile, **(full | overrides))

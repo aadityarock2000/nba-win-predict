@@ -7,14 +7,14 @@
   "elo_carryover": 0.75,
   "lgb_rounds": 200,
   "version": "1",
-  "trained_at": "2026-12-25T07:14:20+00:00",
+  "trained_at": "2026-12-25T07:16:42+00:00",
   "reason": "full training run",
   "metrics": {
     "test_log_loss": 0.5976,
-    "test_brier": 0.2052,
-    "test_accuracy": 0.6882,
-    "test_auc": 0.7376,
-    "test_ece": 0.0264,
+    "test_brier": 0.2053,
+    "test_accuracy": 0.6913,
+    "test_auc": 0.7375,
+    "test_ece": 0.0315,
     "cv_log_loss": 0.6274
   }
 }

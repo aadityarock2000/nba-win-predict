@@ -3,7 +3,7 @@
 from concurrent.futures import ProcessPoolExecutor
 from itertools import product
 
-from nbawin.data.ingest import load_games
+from nbawin.data.store import load_games
 from nbawin.features.build import replay
 from nbawin.features.elo import EloConfig, win_probability
 from nbawin.models.evaluate import score

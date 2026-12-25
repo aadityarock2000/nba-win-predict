@@ -1,0 +1,44 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix: { python-version: ["3.12", "3.13"] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ matrix.python-version }}", cache: pip }
+      - run: pip install -e ".[pipeline,api,dashboard,dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest --cov=nbawin --cov-report=term
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        include:
+          - { target: api, port: 8000, path: /health }
+          - { target: dashboard, port: 8501, path: /_stcore/health }
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --target ${{ matrix.target }} -t app .
+      - name: Container answers its health check
+        run: |
+          docker run -d --name app -p ${{ matrix.port }}:${{ matrix.port }} app
+          curl --retry 20 --retry-delay 2 --retry-all-errors -fsS \
+            "http://localhost:${{ matrix.port }}${{ matrix.path }}" || { docker logs app; exit 1; }

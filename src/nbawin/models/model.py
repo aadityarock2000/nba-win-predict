@@ -8,7 +8,6 @@ Artifacts are a JSON file and LightGBM's text format: no pickles, readable anywh
 from __future__ import annotations
 
 import json
-import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -51,7 +50,12 @@ class ConstantModel:
 
 @dataclass
 class LinearModel:
-    """Logistic regression, optionally restricted to a subset of features."""
+    """L2-regularised logistic regression with sign constraints.
+
+    The form features are collinear. Left free, the fit gives some of them the wrong sign and
+    offsets it elsewhere: harmless for accuracy, nonsense once someone moves a single input.
+    The coefficients therefore obey the same directions as the boosted trees.
+    """
 
     coef: np.ndarray  # per raw feature unit; zero for unused features
     center: np.ndarray
@@ -59,22 +63,31 @@ class LinearModel:
 
     @classmethod
     def fit(
-        cls, x: pd.DataFrame, y: pd.Series, use: list[str] | None = None, c: float = 0.1
+        cls, x: pd.DataFrame, y: pd.Series, use: list[str] | None = None, l2: float = 10.0
     ) -> LinearModel:
-        # Imported here so that serving a saved model does not need scikit-learn.
-        from sklearn.linear_model import LogisticRegression
+        from scipy.optimize import minimize
 
-        mask = np.array([use is None or n in use for n in NAMES])
-        raw = x[NAMES].to_numpy(float)
-        mean, std = raw.mean(0), raw.std(0)
-        std[std == 0] = 1.0
-        with warnings.catch_warnings():
-            # scikit-learn 1.10 renames C to alpha; C works on every version supported here.
-            warnings.simplefilter("ignore", FutureWarning)
-            lr = LogisticRegression(C=c, max_iter=1000).fit(((raw - mean) / std)[:, mask], y)
-        coef = np.zeros(len(NAMES))
-        coef[mask] = lr.coef_[0] / std[mask]
-        return cls(coef, mean, float(lr.intercept_[0]))
+        raw, target = x[NAMES].to_numpy(float), np.asarray(y, dtype=float)
+        center, scale = raw.mean(0), raw.std(0)
+        scale[scale == 0] = 1.0
+        z = np.column_stack([(raw - center) / scale, np.ones(len(raw))])
+        penalty = np.append(np.full(len(NAMES), l2), 0.0)  # the intercept is not shrunk
+
+        def objective(w: np.ndarray) -> tuple[float, np.ndarray]:
+            eta = z @ w
+            loss = np.logaddexp(0, eta).sum() - target @ eta + 0.5 * penalty @ w**2
+            return loss, z.T @ (sigmoid(eta) - target) + penalty * w
+
+        direction = {1: (0, None), -1: (None, 0), 0: (None, None)}
+        bounds = [
+            direction[sign] if use is None or name in use else (0, 0)
+            for name, sign in FEATURES.items()
+        ]
+        w = minimize(
+            objective, np.zeros(z.shape[1]), jac=True, method="L-BFGS-B",
+            bounds=[*bounds, (None, None)],
+        ).x  # fmt: skip
+        return cls(w[:-1] / scale, center, float(w[-1]))
 
     def contributions(self, x: pd.DataFrame) -> np.ndarray:
         parts = (x[NAMES].to_numpy(float) - self.center) * self.coef

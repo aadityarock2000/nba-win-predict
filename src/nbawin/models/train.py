@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 
 from nbawin.config import CHAMPION_DIR, REPORTS_DIR, ROOT
-from nbawin.data.ingest import load_games
+from nbawin.data.store import load_games
 from nbawin.features.build import replay
 from nbawin.features.elo import EloConfig
 from nbawin.models.evaluate import paired_bootstrap, reliability, score

@@ -1,0 +1,75 @@
+name: Nightly update
+# 14:17 UTC is mid-morning Eastern: last night's games are final and none of today's have started.
+on:
+  schedule:
+    - cron: "17 14 * * *"
+  workflow_dispatch:
+    inputs:
+      full_train:
+        description: Re-run validation and model selection from scratch
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: data-main
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  STORE: mlflow-store
+  FULL_TRAIN: ${{ inputs.full_train }}
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -e ".[pipeline]"
+
+      - name: Pull results and schedule
+        run: nbawin refresh
+
+      # The tracking database and registry live in a release asset, so version history survives
+      # between runs without a paid server. Set MLFLOW_TRACKING_URI to use a hosted one instead.
+      - name: Restore MLflow store
+        run: |
+          if gh release view "$STORE" >/dev/null 2>&1; then
+            gh release download "$STORE" -p mlflow-store.tar.gz
+            tar xzf mlflow-store.tar.gz
+          fi
+
+      - name: Retrain
+        run: |
+          if [ "$FULL_TRAIN" = "true" ]; then nbawin train; else nbawin retrain; fi \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Log predictions and settle past ones
+        run: nbawin slate | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Save MLflow store
+        run: |
+          [ -f mlflow.db ] || exit 0
+          tar czf mlflow-store.tar.gz mlflow.db mlartifacts
+          gh release view "$STORE" >/dev/null 2>&1 || gh release create "$STORE" --latest=false \
+            --title "MLflow store" --notes "Tracking database and model registry. Updated by the nightly job."
+          gh release upload "$STORE" mlflow-store.tar.gz --clobber
+
+      - name: Commit data and model
+        run: |
+          git config user.name "aadityarock2000"
+          git config user.email "63511536+aadityarock2000@users.noreply.github.com"
+          git add data models reports
+          git diff --cached --quiet && exit 0
+          git commit -m "data: update through $(date -u +%F)"
+          git pull --rebase
+          git push
+
+  deploy:
+    needs: update
+    permissions: { contents: read, pages: write, id-token: write }
+    uses: ./.github/workflows/pages.yml

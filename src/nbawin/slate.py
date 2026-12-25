@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from nbawin.config import PREDICTION_LOG, SCHEDULE_PATH
-from nbawin.data.ingest import KEY, load_games
+from nbawin.data.store import KEY, load_games
 from nbawin.models.evaluate import score
 from nbawin.predictor import Predictor
 
