@@ -85,7 +85,7 @@ Elo, form and rest update daily. Model weights change slowly, so retraining ever
 
 **Promotion gate.** Fresh games are split in time. The challenger trains up to the midpoint, and both models then predict the second half, which neither has seen. The challenger is rejected if its log-loss is more than 0.005 worse.
 
-**First real run.** On 2026-12-25 the job took in 453 new games. On the 227-game holdout the challenger scored 0.6620 against the champion's 0.6613. That is a tie, so the fresher model was promoted as version 2.
+**First real run.** On 2026-12-25 a manual run took in 453 new games. On the 227-game holdout the challenger scored 0.6620 against the champion's 0.6613. That is a tie, so the fresher model was promoted as version 2.
 
 **Trade-off.** At the 150-game minimum the holdout is about 75 games. With that few, the gate catches a broken model, not a slightly worse one. It is a safety check, not proof of improvement.
 
