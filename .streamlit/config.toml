@@ -1,0 +1,13 @@
+[theme]
+base = "dark"
+primaryColor = "#C9D3E6"
+backgroundColor = "#0A1226"
+secondaryBackgroundColor = "#17233F"
+textColor = "#E8EDF7"
+font = "Barlow, 'Helvetica Neue', Arial, sans-serif"
+
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false

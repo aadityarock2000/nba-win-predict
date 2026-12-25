@@ -27,7 +27,8 @@ PAGE = """<!doctype html>
 <link rel="stylesheet" href="{stlite}/stlite.css">
 <style>
   body {{ margin: 0; background: #0a1226; color: #e6ecf8; font-family: ui-monospace, monospace; }}
-  #boot {{ position: fixed; inset: 0; z-index: 10; background: #0a1226; display: grid; place-content: center; padding: 24px; }}
+  #boot {{ position: fixed; inset: 0; z-index: 10; background: #0a1226;
+    display: grid; place-content: center; padding: 24px; }}
   #boot p {{ max-width: 34ch; line-height: 1.6; margin: 0 0 8px; }}
   #boot .sub {{ color: #93a3c4; }}
 </style>

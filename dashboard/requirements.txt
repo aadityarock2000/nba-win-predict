@@ -1,0 +1,8 @@
+# Streamlit Community Cloud reads this file because it sits next to the entry point (app.py).
+# nbawin itself is not listed: app.py imports it from ../src. Use Python 3.12 or newer.
+streamlit==1.69.0
+plotly==7.3.0
+pandas==3.1.2
+numpy==2.5.5
+lightgbm==4.7.0
+scikit-learn==1.10.0
