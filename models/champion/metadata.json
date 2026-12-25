@@ -1,0 +1,20 @@
+{
+  "kind": "blend",
+  "trained_through": "2026-06-13",
+  "training_games": 12812,
+  "elo_k": 16.0,
+  "elo_home": 65.0,
+  "elo_carryover": 0.75,
+  "lgb_rounds": 200,
+  "version": "1",
+  "trained_at": "2026-12-25T07:14:20+00:00",
+  "reason": "full training run",
+  "metrics": {
+    "test_log_loss": 0.5976,
+    "test_brier": 0.2052,
+    "test_accuracy": 0.6882,
+    "test_auc": 0.7376,
+    "test_ece": 0.0264,
+    "cv_log_loss": 0.6274
+  }
+}

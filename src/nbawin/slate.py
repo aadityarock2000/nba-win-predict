@@ -1,0 +1,68 @@
+"""Live track record: write predictions down before tip-off, settle them afterwards."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+import pandas as pd
+
+from nbawin.config import PREDICTION_LOG, SCHEDULE_PATH
+from nbawin.data.ingest import KEY, load_games
+from nbawin.models.evaluate import score
+from nbawin.predictor import Predictor
+
+LOG_COLUMNS = [*KEY, "p_home", "model_version", "predicted_at", "home_win"]
+
+
+def read_log(path: Path = PREDICTION_LOG) -> pd.DataFrame:
+    return pd.read_csv(path) if path.exists() else pd.DataFrame(columns=LOG_COLUMNS)
+
+
+def read_schedule(path: Path = SCHEDULE_PATH) -> pd.DataFrame:
+    columns = ["date", "stage", "home", "away", "neutral"]
+    return pd.read_csv(path) if path.exists() else pd.DataFrame(columns=columns)
+
+
+def settle(entries: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
+    """Fill in outcomes. Probabilities are never touched."""
+    results = {
+        (g.date.date().isoformat(), g.home, g.away): int(g.home_pts > g.away_pts)
+        for g in games.itertuples(index=False)
+    }
+    outcome = [results.get(k) for k in entries[KEY].itertuples(index=False, name=None)]
+    return entries.assign(home_win=pd.array(outcome, dtype="Int64"))
+
+
+def update_log(today: date, log_path: Path = PREDICTION_LOG) -> dict:
+    """Replace predictions for games not yet played; past rows stay as they were written."""
+    games, schedule = load_games(), read_schedule()
+    predictor = Predictor(games=games)
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    upcoming = schedule[schedule["date"] >= today.isoformat()]
+    rows = []
+    for g in upcoming.itertuples(index=False):
+        p = predictor.predict(
+            g.home, g.away, date.fromisoformat(g.date),
+            neutral=bool(g.neutral), playoffs=g.stage != "regular",
+        )  # fmt: skip
+        rows.append([g.date, g.home, g.away, round(p.home_win_prob, 4), p.model_version, now, None])
+    old = read_log(log_path)
+    old = old[old["date"] < today.isoformat()]
+    new = pd.DataFrame(rows, columns=LOG_COLUMNS)
+    merged = new if old.empty else old if new.empty else pd.concat([old, new], ignore_index=True)
+    merged = settle(merged.sort_values(KEY), games)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    merged.to_csv(log_path, index=False)
+    return {"scheduled": len(rows)} | live_metrics(merged)
+
+
+def live_metrics(entries: pd.DataFrame) -> dict:
+    """Score of every settled prediction (needs a handful of games to mean anything)."""
+    done = entries.dropna(subset=["home_win"])
+    if len(done) < 20 or done["home_win"].nunique() < 2:
+        return {"settled": len(done)}
+    y = done["home_win"].astype(int).to_numpy()
+    return {"settled": len(done)} | {
+        k: round(v, 4) for k, v in score(y, done["p_home"].to_numpy()).items()
+    }

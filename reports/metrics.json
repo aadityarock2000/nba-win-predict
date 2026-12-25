@@ -1,0 +1,108 @@
+{
+  "selected": "blend",
+  "validation_seasons": [
+    2020,
+    2021,
+    2022,
+    2023,
+    2024
+  ],
+  "test_season": 2025,
+  "test_games": 1315,
+  "validation": {
+    "home_rate": {
+      "log_loss": 0.6883,
+      "brier": 0.2476,
+      "accuracy": 0.5531,
+      "auc": 0.5,
+      "ece": 0.0424
+    },
+    "elo_only": {
+      "log_loss": 0.6316,
+      "brier": 0.2208,
+      "accuracy": 0.6391,
+      "auc": 0.6885,
+      "ece": 0.0399
+    },
+    "logistic": {
+      "log_loss": 0.6275,
+      "brier": 0.2189,
+      "accuracy": 0.6454,
+      "auc": 0.6947,
+      "ece": 0.0376
+    },
+    "lightgbm": {
+      "log_loss": 0.6285,
+      "brier": 0.2193,
+      "accuracy": 0.6483,
+      "auc": 0.6937,
+      "ece": 0.0385
+    },
+    "blend": {
+      "log_loss": 0.6274,
+      "brier": 0.2189,
+      "accuracy": 0.6467,
+      "auc": 0.6949,
+      "ece": 0.0392
+    }
+  },
+  "test": {
+    "home_rate": {
+      "log_loss": 0.6874,
+      "brier": 0.2471,
+      "accuracy": 0.5544,
+      "auc": 0.5,
+      "ece": 0.0451
+    },
+    "elo_only": {
+      "log_loss": 0.603,
+      "brier": 0.2075,
+      "accuracy": 0.6852,
+      "auc": 0.7309,
+      "ece": 0.0432
+    },
+    "logistic": {
+      "log_loss": 0.5982,
+      "brier": 0.2054,
+      "accuracy": 0.6837,
+      "auc": 0.7371,
+      "ece": 0.0344
+    },
+    "lightgbm": {
+      "log_loss": 0.5982,
+      "brier": 0.2055,
+      "accuracy": 0.6821,
+      "auc": 0.7367,
+      "ece": 0.0261
+    },
+    "blend": {
+      "log_loss": 0.5976,
+      "brier": 0.2052,
+      "accuracy": 0.6882,
+      "auc": 0.7376,
+      "ece": 0.0264
+    }
+  },
+  "test_log_loss_vs": {
+    "home_rate": {
+      "mean": -0.0898,
+      "low": -0.1085,
+      "high": -0.07
+    },
+    "elo_only": {
+      "mean": -0.0054,
+      "low": -0.0102,
+      "high": -0.0003
+    },
+    "logistic": {
+      "mean": -0.0006,
+      "low": -0.0024,
+      "high": 0.0012
+    },
+    "lightgbm": {
+      "mean": -0.0005,
+      "low": -0.0023,
+      "high": 0.0012
+    }
+  }
+}
