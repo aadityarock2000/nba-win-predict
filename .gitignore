@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+*.egg-info/
+dist/
+build/
+mlflow.db*
+mlartifacts/
+mlruns/
+_site/
+.DS_Store
+.env
