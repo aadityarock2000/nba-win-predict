@@ -1,13 +1,13 @@
 {
   "kind": "blend",
-  "trained_through": "2026-12-23",
-  "training_games": 13265,
+  "trained_through": "2026-12-25",
+  "training_games": 13266,
   "elo_k": 16.0,
   "elo_home": 65.0,
   "elo_carryover": 0.75,
   "lgb_rounds": 200,
-  "version": "4",
-  "trained_at": "2026-12-25T08:13:25+00:00",
+  "version": "1",
+  "trained_at": "2026-12-25T19:53:51+00:00",
   "reason": "live trial of player availability",
   "metrics": {}
 }

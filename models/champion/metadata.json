@@ -1,20 +1,20 @@
 {
   "kind": "blend",
-  "trained_through": "2026-12-23",
-  "training_games": 13265,
+  "trained_through": "2026-12-25",
+  "training_games": 13266,
   "elo_k": 16.0,
   "elo_home": 65.0,
   "elo_carryover": 0.75,
   "lgb_rounds": 200,
   "version": "2",
-  "trained_at": "2026-12-25T07:24:56+00:00",
-  "reason": "in-season retrain on 453 new games",
+  "trained_at": "2026-12-25T19:53:51+00:00",
+  "reason": "full training run",
   "metrics": {
-    "gate_log_loss": 0.662,
-    "gate_brier": 0.2342,
-    "gate_accuracy": 0.6211,
-    "gate_auc": 0.6731,
-    "gate_ece": 0.0994,
-    "gate_champion_log_loss": 0.6613
+    "test_log_loss": 0.5976,
+    "test_brier": 0.2053,
+    "test_accuracy": 0.6913,
+    "test_auc": 0.7375,
+    "test_ece": 0.0315,
+    "cv_log_loss": 0.6274
   }
 }
