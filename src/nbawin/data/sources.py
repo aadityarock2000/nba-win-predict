@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Iterator
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -70,7 +70,8 @@ def parse_espn_event(event: dict) -> dict | None:
         return None
     final = bool(status.get("completed"))
     # Tip-offs are published in UTC; a 10pm ET game belongs to the previous calendar day.
-    tip = datetime.fromisoformat(event["date"].replace("Z", "+00:00")).astimezone(EASTERN)
+    start = datetime.fromisoformat(event["date"].replace("Z", "+00:00"))
+    tip = start.astimezone(EASTERN)
     return {
         "date": tip.date().isoformat(),
         "season": season_of(tip.date()),
@@ -81,6 +82,7 @@ def parse_espn_event(event: dict) -> dict | None:
         "away_pts": int(sides["away"]["score"]) if final else None,
         "neutral": int(bool(comp.get("neutralSite"))),
         "source": "espn",
+        "tipoff": start.astimezone(UTC).isoformat(),
     }
 
 
@@ -103,7 +105,7 @@ def fetch_espn(start: date, end: date) -> pd.DataFrame:
         if len(events) >= ESPN_LIMIT:
             raise SourceError(f"ESPN response for {month:%Y-%m} hit the {ESPN_LIMIT}-event limit")
         rows += [row for e in events if (row := parse_espn_event(e))]
-    games = pd.DataFrame(rows, columns=COLUMNS)
+    games = pd.DataFrame(rows, columns=[*COLUMNS, "tipoff"])
     in_range = games["date"].between(start.isoformat(), end.isoformat())
     return games[in_range].reset_index(drop=True)
 

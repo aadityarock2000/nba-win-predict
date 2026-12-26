@@ -100,11 +100,11 @@ The honest column is indistinguishable from zero, so **the champion stays**. The
 
 ## 5. Nightly job
 
-**What it does.** Every morning, after the previous night's games are final:
+**What it does.** Twice every morning, after the previous night's games are final:
 
 1. Pull new results, box scores, the injury list and the coming week's schedule. If the player data fails, the run continues without it.
 2. Retrain, if at least 150 games have been played since the champion was trained.
-3. Log both models' predictions for upcoming games and settle earlier ones.
+3. Log both models' predictions for games that have not started, and settle earlier ones.
 4. Commit the changes and redeploy the dashboard.
 
 Elo, form and rest update daily. Model weights change slowly, so retraining every few weeks is enough.
@@ -115,7 +115,9 @@ Elo, form and rest update daily. Model weights change slowly, so retraining ever
 
 **Trade-off.** At the 150-game minimum the holdout is about 75 games. With that few, the gate catches a broken model, not a slightly worse one. It is a safety check, not proof of improvement.
 
-> **How do you know it works live?** Predictions are written to `data/predictions_log.csv` and committed before tip-off. The git history shows they were not edited afterwards.
+**A bug from the first scheduled run.** GitHub started the job 5.5 hours late, on Christmas afternoon. The code decided what to update by date, so it dropped the prediction of a finished game, rewrote one 24 minutes after tip-off, and gave the remaining teams an extra rest day. Now each game locks 15 minutes before its own tip-off, saved rows are never dropped, rest is counted per team, and the job runs earlier with a backup. The five original predictions were restored from git, where they had been committed nine hours before the first game.
+
+> **How do you know it works live?** Predictions are written to `data/predictions_log.csv` and lock before tip-off. The git history shows when each one was committed.
 
 ## 6. API
 

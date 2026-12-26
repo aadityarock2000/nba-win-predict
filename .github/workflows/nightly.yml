@@ -1,8 +1,12 @@
 name: Nightly update
-# 14:17 UTC is mid-morning Eastern: last night's games are final and none of today's have started.
+# 09:17 UTC is 4-5am Eastern: last night's games are final. GitHub can start scheduled jobs hours
+# late (5.5 hours on the first run), so this leaves slack before the earliest tip-off, about 17:00
+# UTC. The second run is a backup and picks up newer injury reports. Running twice is harmless:
+# predictions of games that have started are locked.
 on:
   schedule:
-    - cron: "17 14 * * *"
+    - cron: "17 9 * * *"
+    - cron: "47 13 * * *"
   workflow_dispatch:
     inputs:
       full_train:

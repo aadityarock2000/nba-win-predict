@@ -110,12 +110,21 @@ class Predictor:
         )
 
     def profile(self, team: str, on: date | None = None) -> TeamProfile:
-        """Current team state. Dates inside the recorded history move to the day after it."""
+        """Current team state, on ``on`` or the day after the team's last game if that is later."""
         if team not in TEAMS:
             raise KeyError(team)
-        on = max(on or date.today(), self.data_through + timedelta(days=1))
+        on = self._playable(on, team)
         self._roll_to(on)
         return self.ledger.profile(team, on)
+
+    def _playable(self, on: date | None, *teams: str) -> date:
+        """First day from ``on`` that none of the teams has already played on.
+
+        Judged per team, not by the newest result in the data: on a day when some games are over,
+        the teams still to play must keep their real rest days.
+        """
+        days = [last + timedelta(days=1) for t in teams if (last := self.ledger.last_played(t))]
+        return max([on or date.today(), *days])
 
     def _roll_to(self, on: date) -> None:
         season = season_of(on)
@@ -135,7 +144,7 @@ class Predictor:
     ) -> Prediction:
         if home == away:
             raise ValueError("home and away must be different teams")
-        on = max(on or date.today(), self.data_through + timedelta(days=1))
+        on = self._playable(on, home, away)
         h = _apply(self.profile(home, on), home_overrides)
         a = _apply(self.profile(away, on), away_overrides)
         logit, by_feature = self._explain(h, a, neutral, playoffs)

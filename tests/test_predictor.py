@@ -1,9 +1,10 @@
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pandas as pd
 import pytest
 
 from nbawin import slate
+from nbawin.data.store import load_games
 from nbawin.predictor import Predictor
 
 
@@ -71,16 +72,34 @@ def test_settle_never_rewrites_probabilities():
     assert out["home_win"].iloc[0] == 0 and pd.isna(out["home_win"].iloc[1])
 
 
-def test_update_log_keeps_past_rows(tmp_path, monkeypatch):
-    monkeypatch.setattr(
-        slate, "read_schedule",
-        lambda: pd.DataFrame({"date": ["2026-12-26"], "stage": ["regular"], "home": ["BOS"],
-                              "away": ["NYK"], "neutral": [0]}),
-    )  # fmt: skip
+def test_a_late_run_touches_only_games_that_have_not_started(tmp_path, monkeypatch):
+    """Christmas 2026: the job ran at 19:52 UTC, after one game ended and another had started."""
+    now = datetime(2026, 12, 25, 19, 52, tzinfo=UTC)
+    tips = {"BOS": "2026-12-25T19:30", "LAL": "2026-12-25T22:00", "MIN": "2026-12-25T20:00"}
+    away = {"BOS": "MIA", "LAL": "PHI", "MIN": "OKC", "NYK": "SAS", "GSW": "DEN"}
+    schedule = pd.DataFrame(
+        [["2026-12-25", "regular", h, away[h], 0, f"{t}:00+00:00"] for h, t in tips.items()],
+        columns=["date", "stage", "home", "away", "neutral", "tipoff"],
+    )
+    monkeypatch.setattr(slate, "read_schedule", lambda: schedule)
     path = tmp_path / "log.csv"
-    past = ["2026-12-20", "LAL", "DEN", 0.41, "1", "2026-12-20T14:00:00+00:00", None]
-    pd.DataFrame([past], columns=slate.LOG_COLUMNS).to_csv(path, index=False)
-    assert slate.update_log(date(2026, 12, 26), path)["scheduled"] == 1
-    out = pd.read_csv(path)
-    assert out["home"].tolist() == ["LAL", "BOS"]
-    assert out["p_home"].iloc[0] == 0.41
+    # NYK is final and gone from the schedule; BOS is under way; MIN starts within the lock.
+    saved = [["2026-12-25", h, away[h], 0.123, "1", "morning", None] for h in ("BOS", "LAL", "NYK")]
+    pd.DataFrame(saved, columns=slate.LOG_COLUMNS).to_csv(path, index=False)
+    assert slate.update_log(path, now)["scheduled"] == 1
+    out = pd.read_csv(path).set_index("home")
+    assert sorted(out.index) == ["BOS", "LAL", "NYK"]  # MIN was never forecast in time
+    assert out.loc[["BOS", "NYK"], "p_home"].tolist() == [0.123, 0.123]
+    assert out.loc["LAL", "p_home"] != 0.123
+
+
+def test_rest_days_ignore_other_teams_results():
+    """One finished game must not push the rest of that day's games to the next day."""
+    games = load_games()
+    games = games[games["date"] < "2026-12-25"]
+    early = games.iloc[[-1]].assign(date=pd.Timestamp("2026-12-25"), home="NYK", away="SAS")
+    before = Predictor(games=games).predict("LAL", "PHI", date(2026, 12, 25))
+    after = Predictor(games=pd.concat([games, early])).predict("LAL", "PHI", date(2026, 12, 25))
+    assert after.date == before.date == date(2026, 12, 25)
+    assert after.home_profile.rest_days == before.home_profile.rest_days
+    assert after.home_win_prob == before.home_win_prob

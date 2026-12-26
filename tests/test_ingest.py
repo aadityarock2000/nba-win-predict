@@ -87,7 +87,7 @@ def test_refresh_splits_results_from_schedule(tmp_path, monkeypatch):
     rows = frame(
         game(date="2024-11-01"),
         game(date="2024-11-03", home="LAL", home_pts=None, away_pts=None),
-    )
+    ).assign(tipoff="2024-11-03T20:00:00+00:00")
     monkeypatch.setattr(ingest, "fetch_espn", lambda *_: rows)
     monkeypatch.setattr(ingest, "SCHEDULE_PATH", tmp_path / "schedule.csv")
     written = []
@@ -95,6 +95,7 @@ def test_refresh_splits_results_from_schedule(tmp_path, monkeypatch):
     assert ingest.refresh(date(2024, 11, 2)) == 1
     assert written == [(2024, 2)]
     assert pd.read_csv(tmp_path / "schedule.csv")["home"].tolist() == ["LAL"]
+    assert "tipoff" in pd.read_csv(tmp_path / "schedule.csv")
 
 
 @pytest.mark.parametrize(

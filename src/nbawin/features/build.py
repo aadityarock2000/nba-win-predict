@@ -144,6 +144,10 @@ class Ledger:
             lineup=self.lineups.change(team, self.season or 0, self.report(team)),
         )
 
+    def last_played(self, team: str) -> date | None:
+        dates = self._teams[team].dates
+        return dates[-1] if dates else None
+
     def report(self, team: str) -> dict[int, float] | None:
         return None if self.injuries is None else self.injuries.get(team, {})
 

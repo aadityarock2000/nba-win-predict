@@ -55,7 +55,7 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "slate":
         from nbawin.slate import update_log
 
-        print(json.dumps(update_log(today), indent=2))
+        print(json.dumps(update_log(), indent=2))
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -12,6 +12,7 @@ from nbawin.data.store import KEY, load_games
 from nbawin.models.evaluate import paired_bootstrap, score
 from nbawin.predictor import Predictor
 
+LOCK = timedelta(minutes=15)  # leaves time to commit the prediction before the game starts
 LOG_COLUMNS = [*KEY, "p_home", "model_version", "predicted_at", "home_win"]
 TRIAL = "p_home_trial"  # the player-availability model, logged beside the champion
 
@@ -24,7 +25,7 @@ def read_log(path: Path = PREDICTION_LOG) -> pd.DataFrame:
 
 
 def read_schedule(path: Path = SCHEDULE_PATH) -> pd.DataFrame:
-    columns = ["date", "stage", "home", "away", "neutral"]
+    columns = ["date", "stage", "home", "away", "neutral", "tipoff"]
     return pd.read_csv(path) if path.exists() else pd.DataFrame(columns=columns)
 
 
@@ -38,12 +39,17 @@ def settle(entries: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
     return entries.assign(home_win=pd.array(outcome, dtype="Int64"))
 
 
-def update_log(today: date, log_path: Path = PREDICTION_LOG) -> dict:
-    """Replace predictions for games not yet played; past rows stay as they were written."""
+def update_log(log_path: Path = PREDICTION_LOG, now: datetime | None = None) -> dict:
+    """Refresh predictions of games that have not started; every other row stays as written.
+
+    The lock is each game's own tip-off, not the date, because the scheduled job can start hours
+    late. A game that is already under way gets no new row either: that would not be a forecast.
+    """
+    now = now or datetime.now(UTC)
     games, schedule = load_games(), read_schedule()
     predictor = Predictor(games=games)
-    now = datetime.now(UTC).isoformat(timespec="seconds")
-    upcoming = schedule[schedule["date"] >= today.isoformat()]
+    stamp = now.isoformat(timespec="seconds")
+    upcoming = schedule[pd.to_datetime(schedule["tipoff"], utc=True) > now + LOCK]
     rows = []
     for g in upcoming.itertuples(index=False):
         p = predictor.predict(
@@ -52,11 +58,13 @@ def update_log(today: date, log_path: Path = PREDICTION_LOG) -> dict:
         )  # fmt: skip
         trial = p.trial_home_win_prob
         rows.append(
-            [g.date, g.home, g.away, round(p.home_win_prob, 4), p.model_version, now, None,
+            [g.date, g.home, g.away, round(p.home_win_prob, 4), p.model_version, stamp, None,
              None if trial is None else round(trial, 4)]
         )  # fmt: skip
     old = read_log(log_path)
-    old = old[old["date"] < today.isoformat()]
+    replaced = set(upcoming[KEY].itertuples(index=False, name=None))
+    keep = [k not in replaced for k in old[KEY].itertuples(index=False, name=None)]
+    old = old[keep]
     new = pd.DataFrame(rows, columns=[*LOG_COLUMNS, TRIAL])
     merged = new if old.empty else old if new.empty else pd.concat([old, new], ignore_index=True)
     merged = settle(merged.sort_values(KEY), games)

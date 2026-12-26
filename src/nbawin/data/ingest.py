@@ -127,7 +127,7 @@ def refresh(today: date, lookback: int = 10, lookahead: int = 7) -> int:
         added += write_season(int(season), games)
     upcoming = window[window["home_pts"].isna() & (window["date"] >= today.isoformat())]
     SCHEDULE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    upcoming[["date", "stage", "home", "away", "neutral"]].sort_values(KEY).to_csv(
+    upcoming[["date", "stage", "home", "away", "neutral", "tipoff"]].sort_values(KEY).to_csv(
         SCHEDULE_PATH, index=False
     )
     return added
